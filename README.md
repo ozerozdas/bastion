@@ -9,6 +9,17 @@ CLI and no Docker requirement. Nothing leaves the machine except the
 
 [![Watch the Bastion trailer](https://img.youtube.com/vi/Mj73WNpVvPo/maxresdefault.jpg)](https://youtu.be/Mj73WNpVvPo)
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/dashboard.png" alt="Dashboard: open findings by severity, a severity donut and summary cards"></td>
+    <td width="50%"><img src="docs/screenshots/findings.png" alt="Findings grouped by rule with bulk triage"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/finding-drawer.png" alt="A finding's details, EPSS, reachability and the triage decision"></td>
+    <td width="50%"><img src="docs/screenshots/repositories.png" alt="Repositories with schedules, last scan status and open findings"></td>
+  </tr>
+</table>
+
 ▶️ **[Watch the trailer](https://youtu.be/Mj73WNpVvPo)** · 📖 **[Documentation](docs/wiki/Home.md)**
 
 ## What it does
