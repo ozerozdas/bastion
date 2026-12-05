@@ -1158,6 +1158,20 @@ body {
     padding-block: 0.8125rem;
   }
 
+  /*
+   * Some cells are align-top (the selection checkbox, two-line titles) and
+   * some align-middle, so a row's checkbox, badges and buttons sat at
+   * different heights. In Rail every cell centres on the row, and the
+   * checkbox drops its baseline offset.
+   */
+  :root[data-layout="rail"] .page-content table tr > :is(td, th) {
+    vertical-align: middle;
+  }
+
+  :root[data-layout="rail"] .page-content table :is(td, th) > input[type="checkbox"] {
+    display: block;
+  }
+
   :root[data-layout="rail"] .page-content table tr > :is(td, th):first-child {
     padding-left: 0.75rem;
   }
