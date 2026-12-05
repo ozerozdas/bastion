@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, openConfiguration, test, watch } from './fixtures'
+import { expect, navLink, openConfiguration, test, watch } from './fixtures'
 
 // The feed is stubbed: e2e must never reach a real security site.
 const sources = [
@@ -45,9 +45,7 @@ test('Security News is off by default and turns on from Configuration', async ({
   ).toBeVisible()
 
   // Off by default: no sidebar entry and no dashboard section.
-  await expect(
-    page.getByRole('link', { name: 'Security News', exact: true }),
-  ).toHaveCount(0)
+  await expect(navLink(page, 'Security News')).toHaveCount(0)
   await expect(
     page.getByRole('heading', { name: 'Security News', exact: true }),
   ).toHaveCount(0)
@@ -68,12 +66,9 @@ test('Security News is off by default and turns on from Configuration', async ({
   ).toBeEnabled()
 
   // The sidebar entry appears once the feature is on.
-  const navLink = page.getByRole('link', {
-    name: 'Security News',
-    exact: true,
-  })
-  await expect(navLink).toBeVisible()
-  await navLink.click()
+  const newsEntry = navLink(page, 'Security News')
+  await expect(newsEntry).toBeVisible()
+  await newsEntry.click()
   await expect(
     page.getByRole('heading', { level: 1, name: 'Security News' }),
   ).toBeVisible()
@@ -84,7 +79,7 @@ test('Security News is off by default and turns on from Configuration', async ({
   await expect(article).toHaveAttribute('rel', 'noopener noreferrer')
 
   // The dashboard shows the feed section at the bottom.
-  await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+  await navLink(page, 'Dashboard').click()
   const section = page.getByRole('region', { name: 'Security News' })
   await expect(section).toBeVisible()
   await expect(

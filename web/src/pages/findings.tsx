@@ -496,8 +496,10 @@ export function FindingsPage({
   // Grouped is the default (#106); a project filter forces single, because
   // grouping exists to fold the same rule across projects.
   const grouped = search.asset === undefined && search.view !== 'single'
-  const [type, setType] = useState<FindingType | ''>('')
-  const [severity, setSeverity] = useState<Severity | ''>('')
+  // The URL owns the type and severity filters, so a dashboard link, a reload
+  // or back/forward restores the same list.
+  const type: FindingType | '' = search.type ?? ''
+  const severity: Severity | '' = search.severity ?? ''
   const [statusChoice, setStatusChoice] = useState<
     FindingStatus | 'agent'
   >('open')
@@ -545,12 +547,24 @@ export function FindingsPage({
       search:
         search.tab === 'fix-plan'
           ? { tab: 'fix-plan', ...(search.q === undefined ? {} : { q: search.q }) }
-          : search.q === undefined
-            ? {}
-            : { q: search.q },
+          : {
+              ...(search.q === undefined ? {} : { q: search.q }),
+              ...(search.severity === undefined
+                ? {}
+                : { severity: search.severity }),
+              ...(search.type === undefined ? {} : { type: search.type }),
+            },
       replace: true,
     })
-  }, [assets.data, navigate, search.asset, search.q, search.tab])
+  }, [
+    assets.data,
+    navigate,
+    search.asset,
+    search.q,
+    search.tab,
+    search.severity,
+    search.type,
+  ])
 
   // The URL drives q: back/forward or a shared link replaces what is typed.
   useEffect(() => {
@@ -585,6 +599,8 @@ export function FindingsPage({
     search.size,
     search.sort,
     search.order,
+    search.severity,
+    search.type,
     navigate,
   ])
 
@@ -782,17 +798,21 @@ export function FindingsPage({
     })
   }
 
-  // pageSearch keeps the view, project and page size while the page itself is
-  // replaced; page 1 and the default size stay out of the URL.
+  // pageSearch keeps the view, project, filters and page size while the page
+  // itself is replaced; page 1 and the default size stay out of the URL.
   function pageSearch(next: {
     page?: number
     size?: FindingsPageSize
     sort?: DataTableSort
     q?: string
+    severity?: Severity | ''
+    type?: FindingType | ''
   }): FindingsSearch {
     const size = next.size ?? search.size
     const sort = next.sort ?? sortState
     const q = next.q ?? search.q
+    const severity = next.severity === undefined ? search.severity : next.severity
+    const type = next.type === undefined ? search.type : next.type
     return {
       ...(search.view === undefined ? {} : { view: search.view }),
       ...(search.asset === undefined ? {} : { asset: search.asset }),
@@ -807,6 +827,8 @@ export function FindingsPage({
         : { sort: sort.columnId as FindingsSort }),
       ...(sort?.direction === 'desc' ? { order: 'desc' as const } : {}),
       ...(q === undefined || q === '' ? {} : { q }),
+      ...(severity === undefined || severity === '' ? {} : { severity }),
+      ...(type === undefined || type === '' ? {} : { type }),
     }
   }
 
@@ -855,6 +877,8 @@ export function FindingsPage({
       search: {
         ...(next === 'single' ? { view: 'single' as const } : {}),
         ...(search.q === undefined ? {} : { q: search.q }),
+        ...(search.severity === undefined ? {} : { severity: search.severity }),
+        ...(search.type === undefined ? {} : { type: search.type }),
         ...(search.size === undefined ? {} : { size: search.size }),
         ...(search.sort === undefined ? {} : { sort: search.sort }),
         ...(search.order === undefined ? {} : { order: search.order }),
@@ -878,6 +902,10 @@ export function FindingsPage({
           : {
               ...(search.asset === undefined ? {} : { asset: search.asset }),
               ...(search.q === undefined ? {} : { q: search.q }),
+              ...(search.severity === undefined
+                ? {}
+                : { severity: search.severity }),
+              ...(search.type === undefined ? {} : { type: search.type }),
               ...(search.size === undefined ? {} : { size: search.size }),
               ...(search.sort === undefined ? {} : { sort: search.sort }),
               ...(search.order === undefined ? {} : { order: search.order }),
@@ -897,12 +925,20 @@ export function FindingsPage({
   }
 
   function changeType(value: string) {
-    setType(value as FindingType | '')
-    narrowed()
+    void navigate({
+      to: '/findings',
+      search: pageSearch({ type: value as FindingType | '' }),
+      replace: true,
+    })
+    clearSelection()
   }
   function changeSeverity(value: string) {
-    setSeverity(value as Severity | '')
-    narrowed()
+    void navigate({
+      to: '/findings',
+      search: pageSearch({ severity: value as Severity | '' }),
+      replace: true,
+    })
+    clearSelection()
   }
   function changeStatus(value: string) {
     setStatusChoice(value as FindingStatus | 'agent')
@@ -1110,15 +1146,19 @@ export function FindingsPage({
 
   function clearFilters() {
     setQueryInput('')
-    setType('')
-    setSeverity('')
     setStatusChoice('open')
     setFix('')
     setDependency('')
     setHideTests(false)
     setHideMaintenance(false)
-    // The project is a page, picked in the header, not a filter to clear.
-    narrowed()
+    clearSelection()
+    // The URL filters (type, severity and the page) clear in one navigation,
+    // so the debounced search clear cannot race a second one.
+    void navigate({
+      to: '/findings',
+      search: pageSearch({ severity: '', type: '' }),
+      replace: true,
+    })
   }
 
   const selection: DataTableSelection<Finding> = {

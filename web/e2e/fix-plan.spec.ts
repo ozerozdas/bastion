@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, stubLicencePolicy, test, watch } from './fixtures'
+import { expect, navLink, stubLicencePolicy, test, watch } from './fixtures'
 
 // The fix plan tab is stubbed: one package with two CVEs becomes one upgrade
 // step, and a package without a fixed version lands in "No fix available" (#27).
@@ -97,7 +97,7 @@ async function openFindings(page: Page, url: string) {
   await expect(
     page.getByRole('heading', { level: 1, name: 'Dashboard' }),
   ).toBeVisible()
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
   await expect(page.locator('#page-heading')).toBeVisible()
 }
 

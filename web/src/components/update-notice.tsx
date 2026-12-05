@@ -5,6 +5,7 @@ import { updateQuery, type UpdateStatus } from '../api/update'
 import { useT } from '../lib/i18n'
 import { dismissUpdate, isUpdateDismissed } from '../lib/update-dismiss'
 import { cn } from '../lib/utils'
+import { BarPill } from './bar-pill'
 import { CheckIcon, CloseIcon, CopyIcon } from './icons'
 
 /**
@@ -26,6 +27,40 @@ export function UpdateNotice() {
     return <UpdateAvailableCard status={data} latest={data.latest} />
   }
   return null
+}
+
+/**
+ * UpdatePill is the Rail layout's update alert: a small pill in the top bar
+ * that opens the same card in a popover, instead of a card on every page.
+ * Escape or a click outside closes it; dismissing the card hides the pill.
+ */
+export function UpdatePill() {
+  const t = useT()
+  const { data } = useQuery(updateQuery)
+  const [dismissed, setDismissed] = useState(false)
+
+  if (
+    !data ||
+    data.disabled ||
+    data.consent !== 'on' ||
+    !data.update_available ||
+    !data.latest ||
+    dismissed ||
+    isUpdateDismissed(window.localStorage, data.latest)
+  ) {
+    return null
+  }
+  const version = data.latest.startsWith('v') ? data.latest : `v${data.latest}`
+
+  return (
+    <BarPill label={t('update.available', { version })}>
+      <UpdateAvailableCard
+        status={data}
+        latest={data.latest}
+        onDismiss={() => setDismissed(true)}
+      />
+    </BarPill>
+  )
 }
 
 /**
@@ -53,9 +88,11 @@ function commandFor(method: Method): string {
 function UpdateAvailableCard({
   status,
   latest,
+  onDismiss,
 }: {
   status: UpdateStatus
   latest: string
+  onDismiss?: () => void
 }) {
   const t = useT()
   const [dismissed, setDismissed] = useState(() =>
@@ -77,6 +114,7 @@ function UpdateAvailableCard({
   const dismiss = () => {
     dismissUpdate(window.localStorage, latest)
     setDismissed(true)
+    onDismiss?.()
   }
 
   const copy = async () => {

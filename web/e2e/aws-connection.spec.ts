@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test, watch } from './fixtures'
+import { expect, navLink, test, watch } from './fixtures'
 
 const awsConnection = {
   id: 1,
@@ -82,7 +82,7 @@ test('AWS connections are created, tested and removed on the Registry tab', asyn
   await fakeDockerApi(page)
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Connections', exact: true }).click()
+  await navLink(page, 'Connections').click()
   await page.getByRole('tab', { name: 'Registry' }).click()
 
   await expect(page.getByText('No AWS connection yet')).toBeVisible()
@@ -167,7 +167,7 @@ test('a failed AWS test shows the hint, not a credential', async ({
   await fakeDockerApi(page)
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Connections', exact: true }).click()
+  await navLink(page, 'Connections').click()
   await page.getByRole('tab', { name: 'Registry' }).click()
   await page.getByRole('button', { name: 'New connection' }).click()
 

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, stubLicencePolicy, test, watch } from './fixtures'
+import { expect, navLink, stubLicencePolicy, test, watch } from './fixtures'
 
 // These tests stub the API so the cross-project list has findings without a
 // real scan, and so a redirect test can rely on one project existing.
@@ -266,7 +266,7 @@ test('lists findings across projects with no filter, critical first', async ({
   })
 
   await openDashboard(page, server.url)
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
 
   await expect(page.locator('#page-heading')).toBeVisible()
   await expect(page.getByRole('columnheader', { name: 'Project' })).toBeVisible()
@@ -332,7 +332,7 @@ test('opens a finding and follows it to its project', async ({
   )
 
   await openDashboard(page, server.url)
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
   // One row per finding, so the row opens the finding's own drawer.
   await page.getByRole('button', { name: 'Single' }).click()
 
@@ -365,7 +365,7 @@ test('groups one CVE across projects and keeps the view in the URL', async ({
   )
 
   await openDashboard(page, server.url)
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
   const origin = new URL(page.url()).origin
 
   // Grouped is the default, so the fleet-wide list opens grouped (#106).
@@ -479,7 +479,7 @@ test('a bulk decision sends one request per project', async ({ page, server }) =
   })
 
   await openDashboard(page, server.url)
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
 
   // Grouped is the default, and a group stands for every member finding, so
   // selecting all groups covers findings in both projects.
@@ -525,7 +525,7 @@ test('exports the current view as a download from the page actions', async ({
   )
 
   await openDashboard(page, server.url)
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
 
   // The link carries the current view and filters; the download is the real
   // endpoint's, so the filename is its own too.
@@ -587,7 +587,7 @@ test('pages findings server-side and keeps the page in the URL', async ({
   )
 
   await openDashboard(page, server.url)
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
   const origin = new URL(page.url()).origin
   const pager = page.getByRole('navigation', { name: 'Pagination' })
   const rows = page.locator('tbody tr')
@@ -624,7 +624,7 @@ test('pages findings server-side and keeps the page in the URL', async ({
   await page.getByRole('button', { name: 'Next' }).click()
   await expect(page).toHaveURL(`${origin}/findings?size=25&page=2`)
   await page.locator('#findings-severity').selectOption('high')
-  await expect(page).toHaveURL(`${origin}/findings?size=25`)
+  await expect(page).toHaveURL(`${origin}/findings?size=25&severity=high`)
   await expect(pager).toContainText('1–25 of 60')
 
   expect(problems).toEqual([])
@@ -647,7 +647,7 @@ test('searches findings by text and keeps the search in the URL', async ({
   })
 
   await openDashboard(page, server.url)
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
   const origin = new URL(page.url()).origin
   const rows = page.locator('tbody tr')
 
@@ -661,12 +661,12 @@ test('searches findings by text and keeps the search in the URL', async ({
   // Another filter keeps the search: only the search is in the URL, so it
   // survives a severity change and the page resets.
   await page.locator('#findings-severity').selectOption('high')
-  await expect(page).toHaveURL(`${origin}/findings?q=CVE-2022`)
+  await expect(page).toHaveURL(`${origin}/findings?q=CVE-2022&severity=high`)
   await expect(rows).toHaveCount(1)
 
   // Clearing it drops the param and restores the severity-filtered groups.
   await page.getByRole('searchbox', { name: 'Search', exact: true }).fill('')
-  await expect(page).toHaveURL(`${origin}/findings`)
+  await expect(page).toHaveURL(`${origin}/findings?severity=high`)
   await expect(rows).toHaveCount(2)
 
   expect(problems).toEqual([])

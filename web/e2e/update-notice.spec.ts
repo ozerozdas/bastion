@@ -91,6 +91,9 @@ test('shows the update command, release notes and a per-version dismiss', async 
   server,
 }) => {
   const problems = watch(page)
+  // This test covers the sidebar card, which only the Classic layout shows;
+  // the Rail layout's top-bar pill has its own test.
+  await page.addInitScript(() => localStorage.setItem('bastion-layout', 'classic'))
 
   const release = {
     current: 'v0.1.0',
@@ -141,6 +144,50 @@ test('shows the update command, release notes and a per-version dismiss', async 
     page.getByRole('heading', { level: 1, name: 'Dashboard' }),
   ).toBeVisible()
   await expect(page.getByText('v0.1.2 is available', { exact: true })).toHaveCount(0)
+
+  expect(problems).toEqual([])
+})
+
+test('opens the update card from the Rail top-bar pill', async ({
+  page,
+  server,
+}) => {
+  const problems = watch(page)
+  await page.route('**/api/update', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        current: 'v0.1.0',
+        latest: 'v0.1.2',
+        update_available: true,
+        consent: 'on',
+        disabled: false,
+        command: 'bastion update',
+        release_url: 'https://github.com/ozerozdas/bastion/releases/tag/v0.1.2',
+      }),
+    }),
+  )
+  await openSession(page, server.url)
+
+  // Rail is the default layout: the alert is a pill, the card stays closed.
+  const pill = page.getByRole('button', { name: 'v0.1.2 is available' })
+  await expect(pill).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByText('bastion update', { exact: true })).toHaveCount(0)
+
+  await pill.click()
+  await expect(pill).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByText('bastion update', { exact: true })).toBeVisible()
+
+  // Escape closes the popover and returns focus to the pill.
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('bastion update', { exact: true })).toHaveCount(0)
+  await expect(pill).toBeFocused()
+
+  // Dismissing from the card hides the pill too.
+  await pill.click()
+  await page.getByRole('button', { name: 'Dismiss update notice' }).click()
+  await expect(pill).toHaveCount(0)
 
   expect(problems).toEqual([])
 })

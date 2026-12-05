@@ -45,6 +45,9 @@ test('downloads the vulnerability DB from the sidebar', async ({
   server,
 }) => {
   const problems = watch(page)
+  // This test covers the sidebar card, which only the Classic layout shows;
+  // the Rail layout's top-bar pill has its own test.
+  await page.addInitScript(() => localStorage.setItem('bastion-layout', 'classic'))
   const db = await fakeTrivyDBApi(page)
 
   await page.goto(server.url)

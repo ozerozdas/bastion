@@ -6,7 +6,7 @@ it on: Trivy runs with `--disable-telemetry --skip-version-check`, scans query
 
 | Destination | When | Why |
 |---|---|---|
-| `mirror.gcr.io/aquasec/trivy-db`, `ghcr.io/aquasecurity/trivy-db` | **Download** in the sidebar, or the first scan that needs it; then on DB refresh | Vulnerabilities, package advisories. ~1.7 GB on first download |
+| `mirror.gcr.io/aquasec/trivy-db`, `ghcr.io/aquasecurity/trivy-db` | **Download** in the top bar (sidebar in the Classic layout), or the first scan that needs it; then on DB refresh | Vulnerabilities, package advisories. ~1.7 GB on first download |
 | `mirror.gcr.io/aquasec/trivy-java-db`, `ghcr.io/aquasecurity/trivy-java-db` | Scan containing Java artifacts | Java index DB, needed to map `.jar` files to artifacts |
 | `mirror.gcr.io/aquasec/trivy-checks:2` | When misconfiguration scanning runs | IaC checks bundle, ~2.6 MB |
 | `api.osv.dev` | Every scan whose package inventory is non-empty, while the online lookup is on (the default) | `POST /v1/querybatch` and `GET /v1/vulns/{id}` for the advisories it reports. Sends package name, version and ecosystem only, with `User-Agent: bastion/<version>` |
@@ -48,7 +48,7 @@ bastion's database or the OS keychain.
 
 The three Trivy registries are OCI pulls performed by Trivy's updater; they are cached
 under `<cache>/trivy` and re-used by later scans. The vulnerability DB is not fetched at
-startup: the sidebar only reads the DB status, and the DB arrives when you press
+startup: the UI only reads the DB status, and the DB arrives when you press
 **Download** there or when a scan needs it. Background calls are limited to the daily
 release check and, with the local malware index on, its daily snapshot check; every other
 scan, discovery and download call happens on your action. Request URLs are never logged

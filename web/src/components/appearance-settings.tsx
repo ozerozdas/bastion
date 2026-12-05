@@ -6,7 +6,11 @@ import { languageOptions, setLanguage, useLanguage, useT } from '../lib/i18n'
 import {
   fontFamilyOptions,
   fontSizeOptions,
+  layoutOptions,
   modeOptions,
+  setLayout,
+  storedLayout,
+  type LayoutStyle,
   setFontFamily,
   setFontSize,
   setMode,
@@ -31,7 +35,47 @@ const choiceOff =
   'border-border-strong bg-surface text-muted hover:bg-hover hover:text-fg'
 
 /**
- * AppearanceSettings is the Appearance tab (#142, #143): theme family,
+ * LayoutPreview is a small wireframe of a layout: a narrow icon rail with a
+ * top bar, or the wide sidebar. Drawn in the current palette's colours.
+ */
+function LayoutPreview({ layout }: { layout: LayoutStyle }) {
+  const rail = layout === 'rail'
+  return (
+    <svg
+      aria-hidden="true"
+      width="64"
+      height="44"
+      viewBox="0 0 64 44"
+      className="shrink-0 rounded border border-border-subtle bg-sidebar"
+    >
+      <rect
+        x={rail ? 10 : 20}
+        y="3"
+        width={rail ? 51 : 41}
+        height="38"
+        rx="3"
+        className="fill-surface"
+      />
+      {rail ? (
+        <>
+          {[8, 15, 22, 29].map((y) => (
+            <rect key={y} x="3" y={y} width="5" height="5" rx="1.5" className="fill-faint" />
+          ))}
+          <rect x="10" y="3" width="51" height="7" rx="3" className="fill-hover" />
+          <rect x="14" y="5" width="16" height="3" rx="1.5" className="fill-faint" />
+        </>
+      ) : (
+        [8, 13, 18, 23, 28].map((y) => (
+          <rect key={y} x="4" y={y} width="13" height="2.5" rx="1" className="fill-faint" />
+        ))
+      )}
+      <rect x={rail ? 15 : 25} y="15" width="20" height="3" rx="1.5" className="fill-accent" />
+    </svg>
+  )
+}
+
+/**
+ * AppearanceSettings is the Appearance tab (#142, #143): layout, theme family,
  * light/dark mode, font family, font size and the interface language. Every
  * change is stored and applied at once, so the dialog itself is the live
  * preview.
@@ -44,9 +88,51 @@ export function AppearanceSettings() {
   const family = useSyncExternalStore(subscribeAppearance, storedFontFamily)
   const size = useSyncExternalStore(subscribeAppearance, storedFontSize)
   const width = useSyncExternalStore(subscribeAppearance, storedWidth)
+  const layout = useSyncExternalStore(subscribeAppearance, storedLayout)
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <SettingSection title={t('appearance.layout.title')}>
+          <div
+            role="radiogroup"
+            aria-label={t('appearance.layout.title')}
+            className="mt-1 grid grid-cols-2 gap-2"
+          >
+            {layoutOptions.map((option) => (
+              <label
+                key={option.value}
+                className={cn(
+                  'flex cursor-pointer items-center gap-3 rounded-md border bg-bg p-2 transition-colors',
+                  'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-muted',
+                  layout === option.value
+                    ? 'border-accent bg-hover'
+                    : 'border-border-subtle hover:bg-hover',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="appearance-layout"
+                  value={option.value}
+                  checked={layout === option.value}
+                  onChange={() => setLayout(option.value)}
+                  className="sr-only"
+                />
+                <LayoutPreview layout={option.value} />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-[0.8125rem] font-medium">
+                    {t(option.labelKey)}
+                  </span>
+                  <span className="text-[0.6875rem] leading-snug text-muted">
+                    {t(option.hintKey)}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </SettingSection>
+      </div>
+
       <div className="sm:col-span-2">
         <SettingSection title={t('appearance.theme.title')}>
           <div

@@ -6,7 +6,7 @@ import {
   redirect,
 } from '@tanstack/react-router'
 
-import { AppShell } from './components/app-shell'
+import { AppShell, mainScrollId } from './components/app-shell'
 import {
   parseAssetSearch,
   parseConfigurationsTab,
@@ -198,6 +198,8 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
+  // On desktop the inset panel scrolls, not the window; reset it too.
+  scrollToTopSelectors: [`#${mainScrollId}`],
 })
 
 declare module '@tanstack/react-router' {

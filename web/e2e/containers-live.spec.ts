@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test, watch } from './fixtures'
+import { expect, navLink, test, watch } from './fixtures'
 
 const alpineAsset = {
   id: 7,
@@ -120,7 +120,7 @@ test('Containers shows a scan progress and result without a reload', async ({
   )
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Containers, 1' }).click()
+  await navLink(page, 'Containers, 1').click()
 
   const row = page.getByRole('row').filter({ hasText: 'alpine:3.20' })
   // The stream is still held, so the row shows the list's last scan.
