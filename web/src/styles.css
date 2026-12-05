@@ -467,6 +467,32 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/*
+ * Tailwind v4's preflight gives buttons the default arrow. Every clickable
+ * control gets the hand instead, disabled ones the not-allowed cursor. In the
+ * base layer, so a component's own cursor-* utility still wins.
+ */
+@layer base {
+  :is(
+      button,
+      [role="button"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="option"],
+      summary,
+      select,
+      label:has(> input[type="checkbox"], > input[type="radio"]),
+      input:is([type="checkbox"], [type="radio"], [type="submit"], [type="button"], [type="reset"])
+    ):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :is(button, select, input):disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}
+
 :focus-visible {
   outline: 2px solid var(--b-muted);
   outline-offset: 2px;
