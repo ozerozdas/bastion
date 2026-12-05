@@ -17,6 +17,11 @@ import {
 import { scansQuery } from '../api/scans'
 import { EmptyState } from '../components/empty-state'
 import {
+  ContainersIcon,
+  ProjectsIcon,
+  ReportsIcon,
+} from '../components/icons'
+import {
   SecurityNewsRecommendation,
   SecurityNewsSection,
 } from '../components/security-news'
@@ -24,6 +29,7 @@ import { BandHeader, BandSummary } from '../components/page-band'
 import { Badge } from '../components/ui/badge'
 import { Button, buttonVariants } from '../components/ui/button'
 import { InfoTip } from '../components/ui/info-tip'
+import { SeverityDonut } from '../components/severity-donut'
 import {
   getStartedState,
   isCliStepDone,
@@ -38,6 +44,7 @@ import {
   setPreference,
   subscribePreferences,
 } from '../lib/preferences'
+import { storedLayout, subscribeAppearance } from '../lib/theme'
 import { formatDateTime, relativeTime } from '../lib/time'
 
 /** typeLabels maps the API's type keys to the words shown in the UI. */
@@ -77,6 +84,9 @@ export function DashboardPage() {
   const dismissed = useSyncExternalStore(subscribePreferences, () =>
     isGetStartedDismissed(window.localStorage),
   )
+  // Quick actions and the severity donut are Rail-only (#226); Classic keeps
+  // the dashboard exactly as it was.
+  const layout = useSyncExternalStore(subscribeAppearance, storedLayout)
 
   // The checklist reads only data these three queries already return; while one
   // is still loading the card waits rather than flashing open steps.
@@ -143,6 +153,7 @@ export function DashboardPage() {
       <>
         {band()}
         <div className="flex flex-col gap-6">
+          {layout === 'rail' ? <QuickActions /> : null}
           {checklist?.visible === true ? (
             <GetStartedStrip
               state={checklist}
@@ -180,6 +191,7 @@ export function DashboardPage() {
     <>
       {band(<LatestScan scans={data.last_scans} />)}
       <div className="flex flex-col gap-6">
+        {layout === 'rail' ? <QuickActions /> : null}
         {checklist?.visible === true ? (
           <GetStartedStrip
             state={checklist}
@@ -187,7 +199,23 @@ export function DashboardPage() {
             onCliDone={markCliStep}
           />
         ) : null}
-        <RiskSummary totals={data.totals_by_severity} />
+        {layout === 'rail' ? (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <RiskSummary totals={data.totals_by_severity} />
+            <section
+              aria-labelledby="severity-mix-heading"
+              className={`${CARD} flex flex-col gap-4`}
+            >
+              <SectionHeading
+                id="severity-mix-heading"
+                title={t('dashboard.donut.title')}
+              />
+              <SeverityDonut totals={data.totals_by_severity} />
+            </section>
+          </div>
+        ) : (
+          <RiskSummary totals={data.totals_by_severity} />
+        )}
         <RiskiestProjects assets={data.top_assets} />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <FindingsByType totals={data.totals_by_type} />
@@ -224,6 +252,78 @@ export function LatestScan({ scans }: { scans: LastScan[] }) {
 
 // Same frame as RiskSummary so every dashboard block reads as its own card.
 const CARD = 'rounded-card border border-border-subtle bg-surface px-4 py-3.5'
+
+/**
+ * quickActions are the Rail dashboard's four shortcuts. The colour is the tile
+ * tint only; labels come from the nav so the row and the sidebar agree.
+ */
+const quickActions = [
+  {
+    to: '/findings',
+    labelKey: 'nav.findings',
+    icon: ReportsIcon,
+    color: 'var(--b-critical)',
+  },
+  {
+    to: '/repositories',
+    labelKey: 'nav.repositories',
+    icon: ProjectsIcon,
+    color: 'var(--b-accent)',
+  },
+  {
+    to: '/containers',
+    labelKey: 'nav.containers',
+    icon: ContainersIcon,
+    color: 'var(--b-low)',
+  },
+  {
+    to: '/reports',
+    labelKey: 'nav.reports',
+    icon: ReportsIcon,
+    color: 'var(--b-medium)',
+  },
+] as const
+
+/** QuickActions is the Rail-only row of large icon shortcuts near the top. */
+function QuickActions() {
+  const t = useT()
+  return (
+    <section
+      aria-labelledby="quick-actions-heading"
+      className="flex flex-col gap-2.5"
+    >
+      <h2
+        id="quick-actions-heading"
+        className="text-[0.8125rem] font-semibold"
+      >
+        {t('dashboard.quickActions')}
+      </h2>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {quickActions.map((action) => (
+          <Link
+            key={action.to}
+            to={action.to}
+            className="group flex flex-col items-center justify-center gap-2.5 rounded-card border border-border-subtle bg-surface px-3 py-4 text-center transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <span
+              aria-hidden="true"
+              className="grid size-11 place-items-center rounded-full"
+              style={{
+                background: `color-mix(in oklab, ${action.color} 16%, transparent)`,
+                color: action.color,
+              }}
+            >
+              <action.icon width={20} height={20} />
+            </span>
+            <span className="text-[0.8125rem] font-medium">
+              {t(action.labelKey)}
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 /** SectionHeading names a block and carries its secondary explanation. */
 function SectionHeading({

@@ -1210,6 +1210,23 @@ dialog:not([open])::backdrop {
   transform: translateX(100%);
 }
 
+/*
+ * Rail drawers float inside the frame instead of touching the window edge:
+ * 8px on top, right and bottom, a full border and the frame's 16px radius, so
+ * they read as a layer over the page and not as a cut-off column. The slide
+ * animation still runs from the panel's own width.
+ */
+:root[data-layout="rail"] .finding-drawer-panel {
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  left: auto;
+  width: calc(100% - 16px);
+  max-width: 480px;
+  border: 1px solid var(--b-border-subtle);
+  border-radius: 16px;
+}
+
 /* The navigation drawer comes from the left edge it belongs to. */
 .panel-sheet {
   animation: panel-sheet-in var(--b-motion-slow) var(--b-ease-drawer);
