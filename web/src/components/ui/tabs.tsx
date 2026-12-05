@@ -147,7 +147,7 @@ export function Tabs<T extends string>({
     band === undefined ? null : (
       <PageBand>
         <BandFrame>
-          <div className="pt-4 pb-3">{band.summary}</div>
+          <div className="band-head pt-4 pb-3">{band.summary}</div>
           <div className="flex items-end justify-between gap-4">
             <div className="-mb-px min-w-0">{tablist}</div>
             {band.trailing === undefined ? null : (

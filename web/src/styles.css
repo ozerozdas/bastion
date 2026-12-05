@@ -986,6 +986,75 @@ body {
   border-bottom-color: var(--b-border-strong);
 }
 
+/*
+ * Band summary: a larger, calmer title block. `band-head` is the padded row
+ * around the summary (BandHeader and the Tabs band), `band-summary` the title
+ * column, `band-title` the heading itself and `band-meta` the inline figures.
+ */
+:root[data-layout="rail"] .band-head {
+  padding-top: 1.75rem;
+  padding-bottom: 0.875rem;
+}
+
+:root[data-layout="rail"] .band-summary {
+  gap: 0.375rem;
+}
+
+:root[data-layout="rail"] .band-title {
+  font-size: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+:root[data-layout="rail"] .band-summary p {
+  font-size: 0.8125rem;
+}
+
+/* Meta figures become quiet chips, so the middle-dot separators go. */
+:root[data-layout="rail"] .band-meta {
+  gap: 0.375rem;
+  font-size: 0.75rem;
+}
+
+:root[data-layout="rail"] .band-meta > span[aria-hidden="true"] {
+  display: none;
+}
+
+:root[data-layout="rail"] .band-meta > span {
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--b-hover);
+  line-height: 1.5;
+}
+
+/*
+ * Tables: quiet headers, roomier rows, and a checked selection tinted with the
+ * accent so the state stays readable when the checkbox scrolls out of view.
+ */
+:root[data-layout="rail"] .page-content table thead th {
+  color: var(--b-faint);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+/* Below md a row is a card, which sets its own spacing. */
+@media (min-width: 48rem) {
+  :root[data-layout="rail"] .page-content table tbody > tr > td {
+    padding-block: 0.8125rem;
+  }
+}
+
+:root[data-layout="rail"] .page-content table tbody > tr:hover {
+  background: var(--b-hover);
+}
+
+:root[data-layout="rail"] .page-content table tbody > tr[data-selected] {
+  background: color-mix(in srgb, var(--b-accent) 8%, transparent);
+}
+
 /* Form fields: 40px tall, 12px corners, accent ring on focus. */
 :root[data-layout="rail"]
   :is(.page-content, .page-band-inner, dialog, .panel-side, .panel-modal)
