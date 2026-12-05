@@ -1297,15 +1297,23 @@ dialog:not([open])::backdrop {
  * they read as a layer over the page and not as a cut-off column. The slide
  * animation still runs from the panel's own width.
  */
-:root[data-layout="rail"] .finding-drawer-panel {
+:root[data-layout="rail"] :is(.finding-drawer-panel, .side-panel) {
   top: 8px;
   right: 8px;
   bottom: 8px;
   left: auto;
   width: calc(100% - 16px);
-  max-width: 480px;
   border: 1px solid var(--b-border-subtle);
   border-radius: 16px;
+}
+
+:root[data-layout="rail"] .finding-drawer-panel {
+  max-width: 480px;
+}
+
+/* Dashboard panels hold the full tables, so they open wider than a finding. */
+:root[data-layout="rail"] .side-panel {
+  max-width: 640px;
 }
 
 /* The navigation drawer comes from the left edge it belongs to. */

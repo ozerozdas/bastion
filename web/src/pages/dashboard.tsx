@@ -26,6 +26,7 @@ import {
   SecurityNewsSection,
 } from '../components/security-news'
 import { BandHeader, BandSummary } from '../components/page-band'
+import { SidePanel } from '../components/side-panel'
 import { Badge } from '../components/ui/badge'
 import { Button, buttonVariants } from '../components/ui/button'
 import { InfoTip } from '../components/ui/info-tip'
@@ -87,6 +88,9 @@ export function DashboardPage() {
   // Quick actions and the severity donut are Rail-only (#226); Classic keeps
   // the dashboard exactly as it was.
   const layout = useSyncExternalStore(subscribeAppearance, storedLayout)
+  // In Rail the four detail cards collapse into summary buttons; this is the
+  // one whose full component is open in the side panel.
+  const [panel, setPanel] = useState<DashboardPanel | null>(null)
 
   // The checklist reads only data these three queries already return; while one
   // is still loading the card waits rather than flashing open steps.
@@ -186,6 +190,12 @@ export function DashboardPage() {
   }
 
   const names = assetNames(data.last_scans, data.top_assets)
+  const panelTitles: Record<DashboardPanel, string> = {
+    riskiest: t('dashboard.riskiest.title'),
+    types: t('dashboard.byType.title'),
+    trend: t('dashboard.trend.title'),
+    scans: t('dashboard.lastScans.title'),
+  }
 
   return (
     <>
@@ -216,15 +226,306 @@ export function DashboardPage() {
         ) : (
           <RiskSummary totals={data.totals_by_severity} />
         )}
-        <RiskiestProjects assets={data.top_assets} />
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <FindingsByType totals={data.totals_by_type} />
-          <Trend trends={data.trend} names={names} />
-        </div>
-        <LastScans scans={data.last_scans} />
+        {layout === 'rail' ? (
+          <SummaryGrid
+            topAssets={data.top_assets}
+            totalsByType={data.totals_by_type}
+            trends={data.trend}
+            names={names}
+            scans={data.last_scans}
+            onOpen={setPanel}
+          />
+        ) : (
+          <>
+            <RiskiestProjects assets={data.top_assets} />
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <FindingsByType totals={data.totals_by_type} />
+              <Trend trends={data.trend} names={names} />
+            </div>
+            <LastScans scans={data.last_scans} />
+          </>
+        )}
         <SecurityNewsSection />
       </div>
+      {layout === 'rail' && panel !== null ? (
+        <SidePanel
+          title={panelTitles[panel]}
+          onClose={() => setPanel(null)}
+        >
+          {panel === 'riskiest' ? (
+            <RiskiestProjects assets={data.top_assets} />
+          ) : null}
+          {panel === 'types' ? (
+            <FindingsByType totals={data.totals_by_type} />
+          ) : null}
+          {panel === 'trend' ? (
+            <Trend trends={data.trend} names={names} />
+          ) : null}
+          {panel === 'scans' ? <LastScans scans={data.last_scans} /> : null}
+        </SidePanel>
+      ) : null}
     </>
+  )
+}
+
+/** DashboardPanel is the summary whose full card is open in the side panel. */
+type DashboardPanel = 'riskiest' | 'types' | 'trend' | 'scans'
+
+/**
+ * SummaryGrid is the Rail dashboard's compact bottom half: four equal-height
+ * buttons, each one key figure and a short preview, opening the full card in a
+ * side panel so the page keeps its totals without four long tables.
+ */
+function SummaryGrid({
+  topAssets,
+  totalsByType,
+  trends,
+  names,
+  scans,
+  onOpen,
+}: {
+  topAssets: AssetRisk[]
+  totalsByType: TypeTotals
+  trends: AssetTrend[]
+  names: Map<number, string>
+  scans: LastScan[]
+  onOpen: (panel: DashboardPanel) => void
+}) {
+  return (
+    <div className="grid auto-rows-fr grid-cols-1 gap-3 md:grid-cols-2">
+      <RiskiestSummary assets={topAssets} onOpen={() => onOpen('riskiest')} />
+      <TypesSummary totals={totalsByType} onOpen={() => onOpen('types')} />
+      <TrendSummary
+        trends={trends}
+        names={names}
+        onOpen={() => onOpen('trend')}
+      />
+      <ScansSummary scans={scans} onOpen={() => onOpen('scans')} />
+    </div>
+  )
+}
+
+/** SummaryCard is the shared button frame; its title is also its accessible name. */
+function SummaryCard({
+  title,
+  onOpen,
+  children,
+}: {
+  title: string
+  onOpen: () => void
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={title}
+      onClick={onOpen}
+      className="flex h-full w-full flex-col gap-2 rounded-card border border-border-subtle bg-surface px-4 py-3.5 text-left transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    >
+      <span className="text-[0.8125rem] font-semibold">{title}</span>
+      {children}
+    </button>
+  )
+}
+
+/** SummaryFigure is the card's one number, with what it counts beside it. */
+function SummaryFigure({ value, label }: { value: ReactNode; label: string }) {
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums">
+        {value}
+      </span>
+      <span className="text-xs text-muted">{label}</span>
+    </span>
+  )
+}
+
+/** SummaryRows holds the preview lines under a figure. */
+function SummaryRows({ children }: { children: ReactNode }) {
+  return (
+    <span className="mt-auto flex flex-col gap-1 text-xs text-muted">
+      {children}
+    </span>
+  )
+}
+
+/** SummaryRow is one name and its number, both on one line. */
+function SummaryRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <span className="flex items-baseline justify-between gap-3">
+      <span className="truncate">{label}</span>
+      <span className="shrink-0 tabular-nums">{value}</span>
+    </span>
+  )
+}
+
+/** SummaryEmpty reuses a full card's empty text in the compact version. */
+function SummaryEmpty({ text }: { text: string }) {
+  return <span className="text-xs text-muted">{text}</span>
+}
+
+/** RiskiestSummary previews the top three projects by score. */
+function RiskiestSummary({
+  assets,
+  onOpen,
+}: {
+  assets: AssetRisk[]
+  onOpen: () => void
+}) {
+  const t = useT()
+  const lead = assets[0]
+  return (
+    <SummaryCard title={t('dashboard.riskiest.title')} onOpen={onOpen}>
+      {lead === undefined ? (
+        <SummaryEmpty text={t('dashboard.riskiest.empty')} />
+      ) : (
+        <>
+          <SummaryFigure
+            value={lead.score}
+            label={t('dashboard.column.score')}
+          />
+          <SummaryRows>
+            {assets.slice(0, 3).map((asset) => (
+              <SummaryRow
+                key={asset.asset_id}
+                label={asset.display_name}
+                value={asset.score}
+              />
+            ))}
+          </SummaryRows>
+        </>
+      )}
+    </SummaryCard>
+  )
+}
+
+/** TypesSummary previews the three largest finding types with a thin bar each. */
+function TypesSummary({
+  totals,
+  onOpen,
+}: {
+  totals: TypeTotals
+  onOpen: () => void
+}) {
+  const t = useT()
+  const rows = typeLabels
+    .map((row) => ({ ...row, count: totals[row.key] }))
+    .filter((row) => row.count > 0)
+    .sort((a, b) => b.count - a.count)
+  const lead = rows[0]
+  const max = Math.max(1, ...rows.map((row) => row.count))
+  return (
+    <SummaryCard title={t('dashboard.byType.title')} onOpen={onOpen}>
+      {lead === undefined ? (
+        <SummaryEmpty text={t('dashboard.byType.empty')} />
+      ) : (
+        <>
+          <SummaryFigure value={lead.count} label={t(lead.labelKey)} />
+          <SummaryRows>
+            {rows.slice(0, 3).map((row) => (
+              <span key={row.key} className="flex items-center gap-2">
+                <span className="w-32 shrink-0 truncate">
+                  {t(row.labelKey)}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="h-1 flex-1 rounded-full bg-hover"
+                >
+                  <span
+                    className="block h-1 rounded-full bg-accent/60"
+                    style={{ width: `${String((row.count / max) * 100)}%` }}
+                  />
+                </span>
+                <span className="shrink-0 tabular-nums">{row.count}</span>
+              </span>
+            ))}
+          </SummaryRows>
+        </>
+      )}
+    </SummaryCard>
+  )
+}
+
+/** TrendSummary previews the open critical+high total and the three projects driving it. */
+function TrendSummary({
+  trends,
+  names,
+  onOpen,
+}: {
+  trends: AssetTrend[]
+  names: Map<number, string>
+  onOpen: () => void
+}) {
+  const t = useT()
+  if (trends.length === 0) {
+    return (
+      <SummaryCard title={t('dashboard.trend.title')} onOpen={onOpen}>
+        <SummaryEmpty text={t('dashboard.trend.empty')} />
+      </SummaryCard>
+    )
+  }
+  const rows = trends
+    .map((trend) => ({
+      asset_id: trend.asset_id,
+      name:
+        names.get(trend.asset_id) ??
+        t('asset.fallback', { id: trend.asset_id }),
+      count: trend.scans.at(-1)?.critical_high_open ?? 0,
+    }))
+    .sort((a, b) => b.count - a.count)
+  const total = rows.reduce((sum, row) => sum + row.count, 0)
+  return (
+    <SummaryCard title={t('dashboard.trend.title')} onOpen={onOpen}>
+      <SummaryFigure value={total} label={t('dashboard.donut.open')} />
+      <SummaryRows>
+        {rows.slice(0, 3).map((row) => (
+          <SummaryRow key={row.asset_id} label={row.name} value={row.count} />
+        ))}
+      </SummaryRows>
+    </SummaryCard>
+  )
+}
+
+/** ScansSummary previews how many projects last succeeded or failed, then the newest three. */
+function ScansSummary({
+  scans,
+  onOpen,
+}: {
+  scans: LastScan[]
+  onOpen: () => void
+}) {
+  const t = useT()
+  const succeeded = scans.filter((scan) => scan.status === 'succeeded').length
+  const failed = scans.filter((scan) => scan.status === 'failed').length
+  // ISO timestamps sort as strings; a scan without one finishes last.
+  const latest = [...scans]
+    .sort((a, b) => (b.finished_at ?? '').localeCompare(a.finished_at ?? ''))
+    .slice(0, 3)
+  return (
+    <SummaryCard title={t('dashboard.lastScans.title')} onOpen={onOpen}>
+      <SummaryFigure
+        value={`${String(succeeded)} / ${String(failed)}`}
+        label={`${t('scanStatus.succeeded')} / ${t('scanStatus.failed')}`}
+      />
+      <SummaryRows>
+        {latest.map((scan) => {
+          const status = statusView[scan.status]
+          return (
+            <span key={scan.asset_id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">
+                {scan.display_name}
+              </span>
+              <Badge tone={status.tone}>{t(status.labelKey)}</Badge>
+              <span className="shrink-0 text-faint tabular-nums">
+                {scan.finished_at
+                  ? relativeTime(scan.finished_at)
+                  : t('dashboard.notFinished')}
+              </span>
+            </span>
+          )
+        })}
+      </SummaryRows>
+    </SummaryCard>
   )
 }
 

@@ -76,13 +76,14 @@ function dashboardSection(page: Page, name: string) {
     .filter({ has: page.getByRole('heading', { name }) })
 }
 
-test('dashboard project names link to their filtered findings', async ({
-  page,
-  server,
-}) => {
-  await stubLicencePolicy(page)
-  const problems = watch(page)
+/** openSummary opens one of the Rail dashboard's summary cards. */
+async function openSummary(page: Page, name: string) {
+  await page.getByRole('button', { name, exact: true }).click()
+  await expect(page.getByRole('dialog', { name })).toBeVisible()
+}
 
+/** stubDashboard answers the three reads the dashboard needs from fixtures. */
+async function stubDashboard(page: Page) {
   await page.route('**/api/reports/dashboard', (route) =>
     route.fulfill({ json: dashboard }),
   )
@@ -101,6 +102,16 @@ test('dashboard project names link to their filtered findings', async ({
       },
     }),
   )
+}
+
+test('dashboard project names link to their filtered findings', async ({
+  page,
+  server,
+}) => {
+  await stubLicencePolicy(page)
+  const problems = watch(page)
+
+  await stubDashboard(page)
 
   await page.goto(server.url)
   await expect(
@@ -108,21 +119,60 @@ test('dashboard project names link to their filtered findings', async ({
   ).toBeVisible()
   const origin = new URL(page.url()).origin
 
-  // Open critical and high: the trend row's project name goes to its findings.
+  // Rail collapses the detail cards into summary buttons (#226); open the one
+  // whose content this test needs, then follow the project link inside it.
+  await openSummary(page, 'Open critical and high')
   await dashboardSection(page, 'Open critical and high')
     .getByRole('link', { name: 'alpha' })
     .click()
   await expect(page).toHaveURL(`${origin}/findings/${String(alpha.id)}`)
   await expect(page.locator('#page-heading')).toBeVisible()
   await expect(page.locator('#findings-project')).toHaveValue(String(alpha.id))
+  // Navigating closes the panel rather than leaving it over the new page.
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // Back to the dashboard for the last-scan table's own project link.
   await page.goBack()
+  await openSummary(page, 'Last scan per project')
   await dashboardSection(page, 'Last scan per project')
     .getByRole('link', { name: 'beta' })
     .click()
   await expect(page).toHaveURL(`${origin}/findings/${String(beta.id)}`)
   await expect(page.locator('#findings-project')).toHaveValue(String(beta.id))
+
+  expect(problems).toEqual([])
+})
+
+test('classic dashboard keeps the full cards', async ({ page, server }) => {
+  await stubLicencePolicy(page)
+  const problems = watch(page)
+
+  await page.route('**/api/preferences', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ json: { 'bastion-layout': 'classic' } })
+      : route.fulfill({ status: 204 }),
+  )
+  await stubDashboard(page)
+
+  await page.goto(server.url)
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Dashboard' }),
+  ).toBeVisible()
+
+  // Classic renders the four cards in the page, not behind summary buttons.
+  await expect(
+    dashboardSection(page, 'Riskiest projects').getByRole('link', {
+      name: 'alpha',
+    }),
+  ).toBeVisible()
+  await expect(
+    dashboardSection(page, 'Last scan per project').getByRole('link', {
+      name: 'beta',
+    }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Open critical and high', exact: true }),
+  ).toHaveCount(0)
 
   expect(problems).toEqual([])
 })
