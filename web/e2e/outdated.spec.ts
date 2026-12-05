@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, openConfiguration, test, watch } from './fixtures'
+import { expect, navLink, openConfiguration, test, watch } from './fixtures'
 
 /**
  * stubOutdated answers /api/outdated from in-page state. `enabled` starts off,
@@ -46,7 +46,7 @@ test('Outdated packages is off by default and toggles on', async ({
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
 
   // Leaving the page with the sidebar keeps the saved choice: no modal lingers.
-  await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+  await navLink(page, 'Dashboard').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   expect(problems).toEqual([])

@@ -1,4 +1,4 @@
-import { expect, test, watch } from './fixtures'
+import { expect, navLink, test, watch } from './fixtures'
 
 /**
  * Configuration (#139, #142) is the sidebar's Configuration entry under
@@ -117,7 +117,7 @@ test('opens Configuration from the sidebar and follows its tabs', async ({
   await expect(page).toHaveURL(`${origin}/configurations?tab=appearance`)
 
   // Leaving the page with the sidebar is a normal navigation.
-  await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+  await navLink(page, 'Dashboard').click()
   await expect(
     page.getByRole('heading', { level: 1, name: 'Dashboard' }),
   ).toBeVisible()
@@ -136,7 +136,7 @@ test('keeps the chosen theme and font size after a reload', async ({
     page.getByRole('heading', { level: 1, name: 'Dashboard' }),
   ).toBeVisible()
 
-  await page.getByRole('link', { name: 'Configuration', exact: true }).click()
+  await navLink(page, 'Configuration').click()
   await page
     .getByRole('tab', { name: 'Appearance', exact: true })
     .click()

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 
 export type Server = {
   /** Startup URL carrying the single-use token, as `bastion serve` prints it. */
@@ -177,6 +177,21 @@ export async function stubLicencePolicy(page: Page): Promise<void> {
 }
 
 /**
+ * navLink locates an entry in the primary sidebar navigation. Both desktop
+ * layouts render it inside <aside>, while the Rail dashboard repeats those
+ * names in its Quick actions, so a page-wide role lookup is ambiguous there.
+ * An entry with a count is named "Findings, 140", so a string matches the
+ * label before its comma rather than the whole accessible name.
+ */
+export function navLink(page: Page, name: string | RegExp): Locator {
+  const label =
+    typeof name === 'string'
+      ? new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:,|$)`)
+      : name
+  return page.locator('aside').getByRole('link', { name: label })
+}
+
+/**
  * openConfiguration opens the Configuration page (#139, #142) from the
  * sidebar, where the modules, policies, notifications, local model, MCP setup
  * and appearance preferences live. A tab name picks its panel.
@@ -185,7 +200,7 @@ export async function openConfiguration(
   page: Page,
   tab?: 'Modules' | 'Policies' | 'Notifications' | 'AI' | 'MCP' | 'Appearance',
 ): Promise<void> {
-  await page.getByRole('link', { name: 'Configuration', exact: true }).click()
+  await navLink(page, 'Configuration').click()
   await expect(
     page.getByRole('heading', { level: 1, name: 'Configuration' }),
   ).toBeVisible()

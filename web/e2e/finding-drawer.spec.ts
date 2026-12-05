@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test, watch } from './fixtures'
+import { expect, navLink, test, watch } from './fixtures'
 
 // The drawer needs a project with findings; the API is stubbed so the tests do
 // not depend on a real scan.
@@ -77,7 +77,7 @@ async function openReports(
   await expect(
     page.getByRole('heading', { level: 1, name: 'Dashboard' }),
   ).toBeVisible()
-  await page.getByRole('link', { name: 'Findings', exact: true }).click()
+  await navLink(page, 'Findings').click()
   // These tests need one row per finding; grouped is the default (#106).
   await page.getByRole('button', { name: 'Single' }).click()
   await expect(page.locator('tbody tr')).toHaveCount(list.length)

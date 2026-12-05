@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
-import { startServer, stopServer } from './fixtures'
+import { navLink, startServer, stopServer } from './fixtures'
 
 // The first-report run: the Phase 1 exit check (timed) and the README demo
 // (recorded). It needs network, a GitHub token and minutes for the Trivy DB, so
@@ -45,7 +45,7 @@ test('first report: connect GitHub, add a repo, scan, read the report', async ({
     mark('ui open')
     await pause()
 
-    await page.getByRole('link', { name: 'Connections' }).click()
+    await navLink(page, 'Connections').click()
     await page.getByRole('button', { name: 'New connection' }).click()
     await page.locator('#github-name').fill('github')
     await page.locator('#github-token').fill(token)
@@ -55,7 +55,7 @@ test('first report: connect GitHub, add a repo, scan, read the report', async ({
     mark('github connected')
     await pause()
 
-    await page.getByRole('link', { name: 'Repositories' }).click()
+    await navLink(page, 'Repositories').click()
     await page.getByRole('button', { name: 'Add repository' }).click()
     await page.getByRole('button', { name: /^GitHub repository/ }).click()
     await page.locator('#discover-search').pressSequentially(repo, { delay: 40 })
@@ -85,7 +85,7 @@ test('first report: connect GitHub, add a repo, scan, read the report', async ({
     await page.keyboard.press('Escape')
     await pause()
 
-    await page.getByRole('link', { name: 'Dashboard' }).click()
+    await navLink(page, 'Dashboard').click()
     await expect(page.getByText('Riskiest projects')).toBeVisible()
     await page.waitForTimeout(2500)
   } finally {

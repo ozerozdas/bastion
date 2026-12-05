@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, openConfiguration, test, watch } from './fixtures'
+import { expect, navLink, openConfiguration, test, watch } from './fixtures'
 
 // The EPSS feed is stubbed: the e2e server must never reach FIRST.org, and the
 // tests need a deterministic score date and count.
@@ -82,7 +82,7 @@ async function openFindings(page: Page, url: string) {
   await expect(
     page.getByRole('heading', { level: 1, name: 'Dashboard' }),
   ).toBeVisible()
-  await page.getByRole('link', { name: 'Findings', exact: true }).click()
+  await navLink(page, 'Findings').click()
   await page.getByRole('button', { name: 'Single' }).click()
   await expect(page.locator('tbody tr')).toHaveCount(1)
 }

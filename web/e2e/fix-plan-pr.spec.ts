@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, stubLicencePolicy, test, watch } from './fixtures'
+import { expect, navLink, stubLicencePolicy, test, watch } from './fixtures'
 
 // Opening a manifest pull request (#47) is a deliberate two-step action: the
 // dialog explains what will happen on GitHub, and no request leaves the page
@@ -66,7 +66,7 @@ async function openFixPlan(page: Page, url: string) {
   await expect(
     page.getByRole('heading', { level: 1, name: 'Dashboard' }),
   ).toBeVisible()
-  await page.getByRole('link', { name: /^Findings/ }).click()
+  await navLink(page, /^Findings/).click()
   // Pick the project in the header, then its Fix plan tab.
   await page.locator('#findings-project').selectOption('1')
   await page.getByRole('tab', { name: 'Fix plan' }).click()

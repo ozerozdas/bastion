@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 
 import type { Page } from '@playwright/test'
 
-import { expect, test, watch, type Server } from './fixtures'
+import { expect, navLink, test, watch, type Server } from './fixtures'
 
 /**
  * navPages mirrors web/src/lib/nav.tsx: the ADR-007 sections in order, the
@@ -82,7 +82,7 @@ test('renders every nav page without browser errors', async ({
   await openSession(page, server)
 
   for (const item of navPages) {
-    await page.getByRole('link', { name: item.label, exact: true }).click()
+    await navLink(page, item.label).click()
 
     // Every page's title is in its band. Findings' title is its project
     // selector, so its heading text is the selected option, not the nav label.
@@ -170,7 +170,7 @@ test('Repositories tabs live in the URL and move with arrow keys', async ({
 }) => {
   const problems = watch(page)
   await openSession(page, server)
-  await page.getByRole('link', { name: 'Repositories', exact: true }).click()
+  await navLink(page, 'Repositories').click()
 
   const projectsTab = page.getByRole('tab', { name: 'Repositories', exact: true })
   const scansTab = page.getByRole('tab', { name: 'Scans', exact: true })
@@ -241,7 +241,7 @@ test('Repositories tabs live in the URL and move with arrow keys', async ({
 test('Connections tabs live in the URL', async ({ page, server }) => {
   const problems = watch(page)
   await openSession(page, server)
-  await page.getByRole('link', { name: 'Connections', exact: true }).click()
+  await navLink(page, 'Connections').click()
 
   const repositoryTab = page.getByRole('tab', {
     name: 'Repository',
@@ -322,7 +322,7 @@ test('drops a stale project id from the findings URL', async ({
   await openSession(page, server)
 
   // One project: the page has something to fall back to when the id is gone.
-  await page.getByRole('link', { name: 'Repositories', exact: true }).click()
+  await navLink(page, 'Repositories').click()
   await page.getByRole('button', { name: 'Add repository' }).click()
   await page.getByRole('button', { name: /^Local path/ }).click()
   await page.getByLabel('Or add a local path').fill(server.projectDir)
@@ -358,7 +358,7 @@ test('drops a stale project id from the findings URL', async ({
 test('adds a local path repository through the UI', async ({ page, server }) => {
   const problems = watch(page)
   await openSession(page, server)
-  await page.getByRole('link', { name: 'Repositories', exact: true }).click()
+  await navLink(page, 'Repositories').click()
 
   const name = basename(server.projectDir)
   await page.getByRole('button', { name: 'Add repository' }).click()
