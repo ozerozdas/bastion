@@ -12,8 +12,8 @@ import { useDrawerFocus } from './drawer-focus'
 import { HealthChip } from './health-chip'
 import { CloseIcon, MenuIcon, MoonIcon, SunIcon } from './icons'
 import { pageBandId, pageHeadingId } from './page-band'
-import { TrivyDBChip } from './trivy-db-chip'
-import { UpdateNotice } from './update-notice'
+import { TrivyDBChip, TrivyDBPill } from './trivy-db-chip'
+import { UpdateNotice, UpdatePill } from './update-notice'
 import { useDelayedClose } from './ui/presence'
 import { assetsQuery } from '../api/assets'
 import { dashboardQuery, openFindingTotal } from '../api/reports'
@@ -32,11 +32,17 @@ import {
   resolveMode,
   setMode,
   storedMode,
+  storedLayout,
   subscribeAppearance,
 } from '../lib/theme'
 import { cn } from '../lib/utils'
 
 const sidebarId = 'app-sidebar'
+/**
+ * mainScrollId names the inset panel, the desktop scroll container; the
+ * router resets it to the top on navigation (scrollToTopSelectors).
+ */
+export const mainScrollId = 'app-main'
 const desktopQuery = '(min-width: 1024px)'
 
 /**
@@ -86,6 +92,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     desktopSnapshot,
     serverDesktopSnapshot,
   )
+  const layout = useSyncExternalStore(subscribeAppearance, storedLayout)
   const assets = useQuery(assetsQuery)
   const dashboard = useQuery(dashboardQuery)
   const counts: NavCounts = {
@@ -113,8 +120,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [isDesktop])
 
   return (
-    <div className="flex min-h-screen bg-bg text-fg lg:bg-sidebar">
-      {isDesktop ? (
+    // Desktop: the frame is exactly the viewport and only the inset panel
+    // (main) scrolls, so the frame's bottom edge stays put on long pages.
+    // Below lg the window scrolls as before (mobile browser chrome, pull to
+    // refresh).
+    <div className="app-frame flex min-h-screen bg-bg text-fg lg:relative lg:h-screen lg:overflow-hidden lg:bg-sidebar">
+      {isDesktop && layout === 'rail' ? (
+        <aside className="sticky top-0 flex h-screen z-30 w-[72px] shrink-0 flex-col items-center gap-4 bg-sidebar py-4">
+          <RailContent current={current} counts={counts} />
+        </aside>
+      ) : isDesktop ? (
         <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col gap-[18px] overflow-y-auto bg-sidebar px-3 py-4">
           <SidebarContent current={current} counts={counts} />
         </aside>
@@ -138,7 +153,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Desktop: the sidebar colour is the frame and the page sits inset in
           it as one surface panel, so cards inside separate by border only. */}
-      <main className="flex min-w-0 flex-1 flex-col lg:my-2 lg:mr-2 lg:overflow-clip lg:rounded-xl lg:border lg:border-border-subtle lg:bg-surface">
+      <main
+        id={mainScrollId}
+        className="flex min-w-0 flex-1 flex-col lg:relative lg:my-2 lg:mr-2 lg:overflow-y-auto lg:overscroll-contain lg:rounded-xl lg:border lg:border-border-subtle lg:bg-surface">
         {/* Below lg the page titles live in their bands, so this bar keeps only
             the drawer button. */}
         <header className="flex min-h-14 items-center gap-x-3 border-b border-border-subtle px-4 py-2.5 sm:px-7 lg:hidden">
@@ -157,6 +174,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </button>
         </header>
         {/* The band spans the main area; page-content keeps its own column. */}
+        {isDesktop && layout === 'rail' ? <RailTopBar pathname={pathname} /> : null}
         <div id={pageBandId} />
         <div className="page-content flex flex-col gap-4 px-4 py-4 sm:px-7 sm:py-6">
           {children}
@@ -313,6 +331,156 @@ function SidebarContent({
     </>
   )
 }
+
+/**
+ * RailContent is the Rail layout's desktop navigation: a 72px
+ * column of large icon tiles, each named by a tooltip on hover and focus,
+ * groups split by a divider. Below lg the regular drawer is used, so mobile is unchanged.
+ */
+function RailContent({
+  current,
+  counts,
+}: {
+  current: NavItem
+  counts: NavCounts
+}) {
+  const t = useT()
+  const news = useQuery(securityNewsQuery)
+  const items = news.data?.enabled === true
+    ? [...navItems, securityNewsNavItem]
+    : navItems
+  return (
+    <>
+      <img src="/icon.svg" alt="Bastion" width={32} height={32} className="size-8" />
+      <nav
+        aria-label={t('app.nav.primary')}
+        className="flex flex-col items-center gap-2"
+      >
+        {navGroups(items).map((group, index) => (
+          <div
+            key={group.section}
+            // Same group semantics as the wide sidebar; the heading is only
+            // for assistive tech, the divider is the visual split.
+            role={group.labelKey === null ? undefined : 'group'}
+            aria-labelledby={
+              group.labelKey === null ? undefined : `rail-nav-${group.section}`
+            }
+            className={cn(
+              'flex flex-col items-center gap-1',
+              index > 0 && 'border-t border-border-subtle pt-2',
+            )}
+          >
+            {group.labelKey === null ? null : (
+              <h2 id={`rail-nav-${group.section}`} className="sr-only">
+                {t(group.labelKey)}
+              </h2>
+            )}
+            {group.items.map((item) => {
+              const active = item.to === current.to
+              const Icon = item.icon
+              const badge = navBadge(item, counts)
+              const label = t(item.labelKey)
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  aria-label={badge.name}
+                  aria-current={active ? 'page' : undefined}
+                  className="rail-item"
+                >
+                  <span className="rail-tile">
+                    <Icon />
+                  </span>
+                  {/* Shown on hover and keyboard focus; the link's
+                      aria-label already names it for screen readers. */}
+                  <span aria-hidden="true" className="rail-tip">
+                    {label}
+                  </span>
+                  {badge.count === null ? null : (
+                    <span aria-hidden="true" className="rail-badge tabular-nums">
+                      {badge.count}
+                    </span>
+                  )}
+                </Link>
+              )
+            })}
+          </div>
+        ))}
+      </nav>
+    </>
+  )
+}
+
+/**
+ * RailTopBar is the Rail layout's sticky header: the search the rail has no
+ * room for (⌘K still focuses it) on the left, health and the light/dark
+ * toggle on the right. Page titles stay in their bands below it.
+ */
+function RailTopBar({ pathname }: { pathname: string }) {
+  // The page title lives in the band; once the band scrolls under this bar,
+  // the bar repeats the title so the page stays named.
+  const [title, setTitle] = useState<string | null>(null)
+  useEffect(() => {
+    setTitle(null)
+    // A page renders its band (and heading) after this effect, often once its
+    // data arrives, so watch the band slot and re-attach whenever the heading
+    // element changes instead of looking it up once.
+    let heading: HTMLElement | null = null
+    const visibility = new IntersectionObserver(
+      ([entry]) => {
+        setTitle(entry.isIntersecting ? null : entry.target.textContent)
+      },
+      // The panel is the scroll container; 64px is the bar's own height, so
+      // "hidden" means hidden under the bar.
+      {
+        root: document.getElementById(mainScrollId),
+        rootMargin: '-64px 0px 0px 0px',
+      },
+    )
+    const attach = () => {
+      const next = document.getElementById(pageHeadingId)
+      if (next === heading) return
+      if (heading !== null) visibility.unobserve(heading)
+      heading = next
+      if (heading === null) setTitle(null)
+      else visibility.observe(heading)
+    }
+    const band = document.getElementById(pageBandId)
+    const changes = new MutationObserver(attach)
+    if (band !== null) {
+      changes.observe(band, { childList: true, subtree: true })
+    }
+    attach()
+    return () => {
+      changes.disconnect()
+      visibility.disconnect()
+    }
+  }, [pathname])
+
+  return (
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-4 border-b border-border-subtle bg-surface/85 px-7 backdrop-blur">
+      <p
+        aria-hidden="true"
+        className="rail-bar-title max-w-[16rem] truncate text-base font-semibold"
+        data-shown={title === null ? undefined : ''}
+      >
+        {title}
+      </p>
+      <div className="w-full max-w-sm [&_form]:h-10 [&_form]:rounded-xl [&_form]:text-sm">
+        <SidebarSearch />
+      </div>
+      <div className="ml-auto flex items-center gap-2 [&>div]:mt-0">
+        <TrivyDBPill />
+        <UpdatePill />
+        <HealthChip />
+        <span className="flex size-10 items-center justify-center rounded-xl border border-border-subtle [&_button]:size-9 [&_svg]:size-[18px]">
+          <ThemeToggle />
+        </span>
+      </div>
+    </header>
+  )
+}
+
 
 /**
  * SidebarDrawer is the sidebar below lg: a panel over a scrim, with the shared

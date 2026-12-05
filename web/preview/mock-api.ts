@@ -325,6 +325,24 @@ function dashboard(): S['Dashboard'] {
   }
 }
 
+/** auditReport is the audit pack for one asset (asset_id) or the whole fleet. */
+function auditReport(query: URLSearchParams): S['AuditReport'] {
+  const assetId = query.has('asset_id') ? Number(query.get('asset_id')) : undefined
+  const asset = assets.find((item) => item.id === assetId)
+  const scoped = findings
+    .filter((f) => !hidden(f) && (assetId === undefined || f.asset_id === assetId))
+    .sort((a, b) => severityRank.indexOf(a.severity) - severityRank.indexOf(b.severity))
+  const plans = (asset ? [asset] : assets).map((item) => fixPlan(item.id))
+  return {
+    generated_at: new Date().toISOString(),
+    asset: asset ? { asset_id: asset.id, display_name: asset.display_name, kind: asset.kind } : null,
+    summary: { ...countOpen(scoped), total: scoped.length },
+    findings: scoped.slice(0, 500),
+    fix_plan: { steps: plans.flatMap((plan) => plan.steps), no_fix: plans.flatMap((plan) => plan.no_fix) },
+    truncated: scoped.length > 500,
+  }
+}
+
 function fixPlan(assetId: number): S['FixPlan'] {
   const rows = findings.filter((f) => f.asset_id === assetId && f.package_name && !hidden(f))
   const byPackage = new Map<string, Finding[]>()
@@ -436,7 +454,7 @@ const NO_CONTENT = Symbol('no content')
 
 function route(method: string, path: string, query: URLSearchParams, body: Record<string, unknown>): unknown {
   const parts = path.split('/').slice(2)
-  const [head, rawId, sub, third] = parts
+  const [head, rawId, sub] = parts
   const id = Number(rawId)
   const key = `${method} ${head}`
 
@@ -615,7 +633,14 @@ function route(method: string, path: string, query: URLSearchParams, body: Recor
       return NO_CONTENT
     }
     case 'POST notifications': return NO_CONTENT
-    case 'GET reports': return third === undefined ? dashboard() : NOT_FOUND
+    // Of the named reports only the dashboard and the audit pack are mocked.
+    // The others 404 so their pages show an error state instead of reading
+    // the dashboard's shape and crashing.
+    case 'GET reports':
+      if (sub !== undefined) return NOT_FOUND
+      if (rawId === 'dashboard') return dashboard()
+      if (rawId === 'audit') return auditReport(query)
+      return NOT_FOUND
     default: return NOT_FOUND
   }
 }

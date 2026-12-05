@@ -34,6 +34,7 @@ var Keys = []string{
 	"bastion-font-size",
 	"bastion-language",
 	"bastion-width",
+	"bastion-layout",
 	"bastion:get-started:cli-done",
 	"bastion:get-started:dismissed",
 }

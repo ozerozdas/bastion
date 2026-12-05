@@ -13,6 +13,7 @@ import {
   setPreference,
   subscribePreferences,
   themePreference as themeKey,
+  layoutPreference as layoutKey,
   widthPreference as widthKey,
   type PreferenceKey,
 } from './preferences'
@@ -27,6 +28,12 @@ export type ThemeOption = {
 }
 
 export const themeOptions = [
+  {
+    // The default palette since the Rail layout became the default.
+    value: 'rail',
+    labelKey: 'theme.rail.label',
+    hintKey: 'theme.rail.hint',
+  },
   {
     value: 'classic',
     labelKey: 'theme.classic.label',
@@ -65,6 +72,21 @@ export const modeOptions = [
   { value: 'light', labelKey: 'mode.light' },
   { value: 'dark', labelKey: 'mode.dark' },
 ] as const satisfies readonly { value: Mode; labelKey: string }[]
+
+/**
+ * LayoutStyle is the shell around the pages, separate from the palette: Rail
+ * (icon rail, top bar, rounder controls) or Classic (the 232px sidebar).
+ */
+export type LayoutStyle = 'rail' | 'classic'
+
+export const layoutOptions = [
+  { value: 'rail', labelKey: 'layout.rail', hintKey: 'layout.rail.hint' },
+  { value: 'classic', labelKey: 'layout.classic', hintKey: 'layout.classic.hint' },
+] as const satisfies readonly {
+  value: LayoutStyle
+  labelKey: string
+  hintKey: string
+}[]
 
 /** FontFamily names the locally available stacks; nothing is downloaded. */
 export type FontFamily =
@@ -119,9 +141,13 @@ function storedOption<T extends string>(
     : fallback
 }
 
-/** storedTheme is the palette family; the pre-#142 key is now the mode. */
+/**
+ * storedTheme is the palette family; the pre-#142 key is now the mode. With
+ * nothing stored it is Rail, so a user who never picked a palette gets the
+ * default look; a stored choice is kept.
+ */
 export function storedTheme(): ThemeName {
-  return storedOption(themeKey, themeOptions, 'classic')
+  return storedOption(themeKey, themeOptions, 'rail')
 }
 
 /**
@@ -143,6 +169,11 @@ export function storedFontFamily(): FontFamily {
 
 export function storedFontSize(): FontSize {
   return storedOption(fontSizeKey, fontSizeOptions, 'default')
+}
+
+/** storedLayout is Rail unless Classic was chosen, for new and existing users. */
+export function storedLayout(): LayoutStyle {
+  return storedOption(layoutKey, layoutOptions, 'rail')
 }
 
 export function storedWidth(): ContentWidth {
@@ -167,6 +198,7 @@ export function applyAppearance(): void {
   root.dataset.font = storedFontFamily()
   root.dataset.fontSize = storedFontSize()
   root.dataset.width = storedWidth()
+  root.dataset.layout = storedLayout()
 }
 
 const listeners = new Set<() => void>()
@@ -207,6 +239,10 @@ export function setFontFamily(family: FontFamily): void {
 
 export function setFontSize(size: FontSize): void {
   save(fontSizeKey, size)
+}
+
+export function setLayout(layout: LayoutStyle): void {
+  save(layoutKey, layout)
 }
 
 export function setWidth(width: ContentWidth): void {
