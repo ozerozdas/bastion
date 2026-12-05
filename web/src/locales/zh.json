@@ -54,6 +54,8 @@
   "app.nav.primary": "主导航",
   "app.nav.open": "打开导航",
   "app.nav.close": "关闭导航",
+  "app.nav.more": "更多",
+  "app.nav.mobile": "底部导航",
   "app.theme.switch": "切换到{mode}主题",
   "app.theme.light": "浅色",
   "app.theme.dark": "深色",

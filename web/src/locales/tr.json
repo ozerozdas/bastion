@@ -54,6 +54,8 @@
   "app.nav.primary": "Ana",
   "app.nav.open": "Gezinmeyi aç",
   "app.nav.close": "Gezinmeyi kapat",
+  "app.nav.more": "Diğer",
+  "app.nav.mobile": "Alt gezinme",
   "app.theme.switch": "{mode} temaya geç",
   "app.theme.light": "Açık",
   "app.theme.dark": "Koyu",

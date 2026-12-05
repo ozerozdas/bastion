@@ -880,9 +880,90 @@ body {
   transform: none;
 }
 
+/*
+ * Rail's phone navigation: the icon column becomes a bottom tab bar below lg.
+ * z-index 30 keeps it under the drawer (40) and dialogs (50), and the extra
+ * bottom padding is the phone's home-indicator inset.
+ */
+.rail-tabbar {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-around;
+  height: calc(64px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--b-border-subtle);
+  background: var(--b-surface);
+}
+
+.rail-tab {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  /* A tab is 64px tall, and never narrower than a 44px touch target. */
+  min-height: 44px;
+  color: var(--b-faint);
+  transition: color var(--b-motion-fast) var(--b-ease-out);
+}
+
+/* Touch has no hover to leave, so the tint stays for pointer devices only. */
+@media (hover: hover) {
+  .rail-tab:hover {
+    color: var(--b-fg);
+  }
+}
+
+.rail-tab[aria-current="page"] {
+  color: var(--b-accent);
+}
+
+.rail-tab-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rail-tab-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.rail-tab-label {
+  font-size: 0.6875rem;
+  line-height: 1;
+}
+
+.rail-tab-badge {
+  position: absolute;
+  top: -7px;
+  left: 13px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--b-accent);
+  color: var(--b-accent-fg);
+  font-family: var(--b-font-mono);
+  font-size: 0.625rem;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* The bar floats over the window's scroll, so the page's last row clears it. */
+.rail-tabbar-pad {
+  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rail-tip,
-  .rail-bar-title {
+  .rail-bar-title,
+  .rail-tab {
     transition: none;
   }
 }

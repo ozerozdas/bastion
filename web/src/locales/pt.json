@@ -54,6 +54,8 @@
   "app.nav.primary": "Principal",
   "app.nav.open": "Abrir navegação",
   "app.nav.close": "Fechar navegação",
+  "app.nav.more": "Mais",
+  "app.nav.mobile": "Navegação inferior",
   "app.theme.switch": "Mudar para o tema {mode}",
   "app.theme.light": "claro",
   "app.theme.dark": "escuro",

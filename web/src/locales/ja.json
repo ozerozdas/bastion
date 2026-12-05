@@ -54,6 +54,8 @@
   "app.nav.primary": "メイン",
   "app.nav.open": "ナビゲーションを開く",
   "app.nav.close": "ナビゲーションを閉じる",
+  "app.nav.more": "その他",
+  "app.nav.mobile": "ボトムナビゲーション",
   "app.theme.switch": "{mode}テーマに切り替え",
   "app.theme.light": "ライト",
   "app.theme.dark": "ダーク",

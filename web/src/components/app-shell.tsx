@@ -39,6 +39,14 @@ import { cn } from '../lib/utils'
 
 const sidebarId = 'app-sidebar'
 /**
+ * mobileTabRoutes are the destinations the rail's bottom bar keeps one tap
+ * away; the rest stay in the drawer behind More.
+ */
+const mobileTabRoutes = ['/', '/findings', '/repositories', '/containers']
+const mobileTabs = mobileTabRoutes
+  .map((to) => navItems.find((item) => item.to === to))
+  .filter((item): item is NavItem => item !== undefined)
+/**
  * mainScrollId names the inset panel, the desktop scroll container; the
  * router resets it to the top on navigation (scrollToTopSelectors).
  */
@@ -93,6 +101,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     serverDesktopSnapshot,
   )
   const layout = useSyncExternalStore(subscribeAppearance, storedLayout)
+  // Below lg the rail column is gone, so its phone navigation is a tab bar.
+  const showTabBar = !isDesktop && layout === 'rail'
   const assets = useQuery(assetsQuery)
   const dashboard = useQuery(dashboardQuery)
   const counts: NavCounts = {
@@ -118,6 +128,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isDesktop) setDrawerOpen(false)
   }, [isDesktop])
+
+  // The header button and the rail's More tab open the same drawer.
+  function openDrawer() {
+    drawerPath.current = pathname
+    setDrawerOpen(true)
+  }
 
   return (
     // Desktop: the frame is exactly the viewport and only the inset panel
@@ -164,10 +180,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label={t('app.nav.open')}
             aria-expanded={drawerOpen}
             aria-controls={drawerOpen && !isDesktop ? sidebarId : undefined}
-            onClick={() => {
-              drawerPath.current = pathname
-              setDrawerOpen(true)
-            }}
+            onClick={openDrawer}
             className="-ml-1 flex size-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
           >
             <MenuIcon />
@@ -176,10 +189,26 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* The band spans the main area; page-content keeps its own column. */}
         {isDesktop && layout === 'rail' ? <RailTopBar pathname={pathname} /> : null}
         <div id={pageBandId} />
-        <div className="page-content flex flex-col gap-4 px-4 py-4 sm:px-7 sm:py-6">
+        <div
+          className={cn(
+            'page-content flex flex-col gap-4 px-4 py-4 sm:px-7 sm:py-6',
+            // The tab bar floats over the page; keep the last row above it.
+            showTabBar && 'rail-tabbar-pad',
+          )}
+        >
           {children}
         </div>
       </main>
+
+      {showTabBar ? (
+        <MobileTabBar
+          current={current}
+          counts={counts}
+          drawerOpen={drawerOpen}
+          drawerId={sidebarId}
+          onOpen={openDrawer}
+        />
+      ) : null}
     </div>
   )
 }
@@ -335,7 +364,7 @@ function SidebarContent({
 /**
  * RailContent is the Rail layout's desktop navigation: a 72px
  * column of large icon tiles, each named by a tooltip on hover and focus,
- * groups split by a divider. Below lg the regular drawer is used, so mobile is unchanged.
+ * groups split by a divider. Below lg MobileTabBar takes over.
  */
 function RailContent({
   current,
@@ -408,6 +437,73 @@ function RailContent({
         ))}
       </nav>
     </>
+  )
+}
+
+/**
+ * MobileTabBar is the Rail layout below lg: the rail column has no room at
+ * phone width, so the four primary destinations and the drawer (More) become a
+ * bottom tab bar, the pattern a phone user expects.
+ */
+function MobileTabBar({
+  current,
+  counts,
+  drawerOpen,
+  drawerId,
+  onOpen,
+}: {
+  current: NavItem
+  counts: NavCounts
+  drawerOpen: boolean
+  drawerId: string
+  onOpen: () => void
+}) {
+  const t = useT()
+  return (
+    <nav aria-label={t('app.nav.mobile')} className="rail-tabbar">
+      {mobileTabs.map((item) => {
+        const active = item.to === current.to
+        const Icon = item.icon
+        const badge = navBadge(item, counts)
+        return (
+          <Link
+            key={item.to}
+            to={item.to}
+            aria-label={badge.name}
+            aria-current={active ? 'page' : undefined}
+            className="rail-tab"
+          >
+            <span className="rail-tab-icon">
+              <Icon />
+              {badge.count === null ? null : (
+                // The link's accessible name carries the number already.
+                <span aria-hidden="true" className="rail-tab-badge tabular-nums">
+                  {badge.count}
+                </span>
+              )}
+            </span>
+            <span aria-hidden="true" className="rail-tab-label">
+              {t(item.labelKey)}
+            </span>
+          </Link>
+        )
+      })}
+      <button
+        type="button"
+        aria-label={t('app.nav.more')}
+        aria-expanded={drawerOpen}
+        aria-controls={drawerOpen ? drawerId : undefined}
+        onClick={onOpen}
+        className="rail-tab"
+      >
+        <span className="rail-tab-icon">
+          <MenuIcon />
+        </span>
+        <span aria-hidden="true" className="rail-tab-label">
+          {t('app.nav.more')}
+        </span>
+      </button>
+    </nav>
   )
 }
 
