@@ -143,6 +143,93 @@ test('dashboard project names link to their filtered findings', async ({
   expect(problems).toEqual([])
 })
 
+test('a severity tile opens the findings list filtered to it', async ({
+  page,
+  server,
+}) => {
+  await stubLicencePolicy(page)
+  const problems = watch(page)
+
+  await stubDashboard(page)
+
+  const criticalFinding = {
+    id: 1,
+    scan_id: 1,
+    asset_id: beta.id,
+    type: 'vulnerability',
+    fingerprint: 'fp-critical',
+    severity: 'critical',
+    title: 'Critical in beta',
+    rule_id: 'CVE-2026-0001',
+    package_name: 'lodash',
+    package_version: '4.17.0',
+    fixed_version: '4.17.21',
+    location: 'package-lock.json:1',
+    occurrences: 1,
+    scanner: 'trivy',
+    status: 'open',
+    description: 'A vulnerability.',
+    references: [],
+  }
+  const highFinding = {
+    ...criticalFinding,
+    id: 2,
+    asset_id: alpha.id,
+    fingerprint: 'fp-high',
+    severity: 'high',
+    title: 'High in alpha',
+    rule_id: 'CVE-2026-0002',
+  }
+
+  // Registered after stubDashboard, so this stub answers the list request.
+  await page.route('**/api/findings?**', (route) => {
+    const url = new URL(route.request().url())
+    const severity = url.searchParams.get('severity')
+    const rows = [criticalFinding, highFinding].filter(
+      (finding) => severity === null || finding.severity === severity,
+    )
+    return route.fulfill({
+      json: {
+        findings: rows,
+        groups: rows.map((finding) => ({
+          key: finding.fingerprint,
+          rule_id: finding.rule_id,
+          title: finding.title,
+          type: finding.type,
+          severity: finding.severity,
+          asset_ids: [finding.asset_id],
+          project_count: 1,
+          packages: [finding.package_name],
+          fixed_versions: [finding.fixed_version],
+          fixed_version: finding.fixed_version,
+          findings: [finding],
+        })),
+        total: rows.length,
+        total_findings: rows.length,
+        limit: 50,
+        offset: 0,
+      },
+    })
+  })
+
+  await page.goto(server.url)
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Dashboard' }),
+  ).toBeVisible()
+  const origin = new URL(page.url()).origin
+
+  await dashboardSection(page, 'Open findings')
+    .getByRole('link', { name: /Critical/ })
+    .click()
+
+  await expect(page).toHaveURL(`${origin}/findings?severity=critical`)
+  await expect(page.locator('#findings-severity')).toHaveValue('critical')
+  await expect(page.locator('tbody tr')).toHaveCount(1)
+  await expect(page.locator('tbody tr').nth(0)).toContainText('Critical in beta')
+
+  expect(problems).toEqual([])
+})
+
 test('classic dashboard keeps the full cards', async ({ page, server }) => {
   await stubLicencePolicy(page)
   const problems = watch(page)

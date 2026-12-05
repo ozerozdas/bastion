@@ -624,7 +624,7 @@ test('pages findings server-side and keeps the page in the URL', async ({
   await page.getByRole('button', { name: 'Next' }).click()
   await expect(page).toHaveURL(`${origin}/findings?size=25&page=2`)
   await page.locator('#findings-severity').selectOption('high')
-  await expect(page).toHaveURL(`${origin}/findings?size=25`)
+  await expect(page).toHaveURL(`${origin}/findings?size=25&severity=high`)
   await expect(pager).toContainText('1–25 of 60')
 
   expect(problems).toEqual([])
@@ -661,12 +661,12 @@ test('searches findings by text and keeps the search in the URL', async ({
   // Another filter keeps the search: only the search is in the URL, so it
   // survives a severity change and the page resets.
   await page.locator('#findings-severity').selectOption('high')
-  await expect(page).toHaveURL(`${origin}/findings?q=CVE-2022`)
+  await expect(page).toHaveURL(`${origin}/findings?q=CVE-2022&severity=high`)
   await expect(rows).toHaveCount(1)
 
   // Clearing it drops the param and restores the severity-filtered groups.
   await page.getByRole('searchbox', { name: 'Search', exact: true }).fill('')
-  await expect(page).toHaveURL(`${origin}/findings`)
+  await expect(page).toHaveURL(`${origin}/findings?severity=high`)
   await expect(rows).toHaveCount(2)
 
   expect(problems).toEqual([])

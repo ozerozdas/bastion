@@ -1,3 +1,5 @@
+import { Link } from '@tanstack/react-router'
+
 import { openFindingTotal, type SeverityTotals } from '../api/reports'
 import { severitySummary } from '../lib/finding-labels'
 import { useT } from '../lib/i18n'
@@ -82,18 +84,26 @@ export function SeverityDonut({ totals }: { totals: SeverityTotals }) {
         {segments
           .filter((segment) => totals[segment.key] > 0)
           .map((segment) => (
-            <li key={segment.key} className="flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full"
-                style={{ background: segment.color }}
-              />
-              <span className="min-w-0 truncate text-muted">
-                {t(`severity.${segment.key}`)}
-              </span>
-              <span className="ml-auto tabular-nums">
-                {totals[segment.key]}
-              </span>
+            <li key={segment.key}>
+              {/* The legend row is the keyboard target; the ring stays a
+                  picture so a severity is not a tab stop twice. */}
+              <Link
+                to="/findings"
+                search={{ severity: segment.key }}
+                className="-mx-1 flex items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{ background: segment.color }}
+                />
+                <span className="min-w-0 truncate text-muted">
+                  {t(`severity.${segment.key}`)}
+                </span>
+                <span className="ml-auto tabular-nums">
+                  {totals[segment.key]}
+                </span>
+              </Link>
             </li>
           ))}
       </ul>

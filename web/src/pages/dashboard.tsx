@@ -795,13 +795,13 @@ function GetStartedStepLink({
 function RiskSummary({ totals }: { totals: SeverityTotals }) {
   const t = useT()
   const total = openFindingTotal(totals)
-  const rows = [
+  const rows = ([
     { key: 'critical', count: totals.critical, label: t('severity.critical'), mark: 'bg-critical', strong: true },
     { key: 'high', count: totals.high, label: t('severity.high'), mark: 'bg-high', strong: true },
     { key: 'medium', count: totals.medium, label: t('severity.medium'), mark: 'bg-medium', strong: false },
     { key: 'low', count: totals.low, label: t('severity.low'), mark: 'bg-low', strong: false },
     { key: 'unknown', count: totals.unknown, label: t('severity.unknown'), mark: 'bg-border-strong', strong: false },
-  ].filter((r) => r.key !== 'unknown' || r.count > 0)
+  ] as const).filter((r) => r.key !== 'unknown' || r.count > 0)
   return (
     <section
       aria-labelledby="severity-heading"
@@ -831,21 +831,28 @@ function RiskSummary({ totals }: { totals: SeverityTotals }) {
         </div>
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-5 lg:w-[34rem]">
           {rows.map((r) => (
-            <li
-              key={r.key}
-              className={`flex flex-col gap-1.5 rounded-md px-3 py-2.5 ${r.strong ? 'bg-hover' : ''}`}
-            >
-              <span
-                className={`leading-none tabular-nums ${
-                  r.strong ? 'text-[1.5rem] font-semibold' : 'text-[1.125rem] font-medium text-muted'
+            <li key={r.key}>
+              {/* Every tile opens the list filtered to its severity; a zero
+                  count still links to the empty filtered list. */}
+              <Link
+                to="/findings"
+                search={{ severity: r.key }}
+                className={`flex h-full flex-col gap-1.5 rounded-md px-3 py-2.5 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  r.strong ? 'bg-hover hover:bg-border-subtle' : ''
                 }`}
               >
-                {r.count}
-              </span>
-              <span className="flex items-center gap-1.5 text-xs text-muted">
-                <span aria-hidden="true" className={`size-1.5 rounded-full ${r.mark}`} />
-                {r.label}
-              </span>
+                <span
+                  className={`leading-none tabular-nums ${
+                    r.strong ? 'text-[1.5rem] font-semibold' : 'text-[1.125rem] font-medium text-muted'
+                  }`}
+                >
+                  {r.count}
+                </span>
+                <span className="flex items-center gap-1.5 text-xs text-muted">
+                  <span aria-hidden="true" className={`size-1.5 rounded-full ${r.mark}`} />
+                  {r.label}
+                </span>
+              </Link>
             </li>
           ))}
         </ul>
@@ -879,24 +886,30 @@ function FindingsByType({ totals }: { totals: TypeTotals }) {
       ) : (
         <ul className="flex flex-col gap-2.5">
           {rows.map((row) => (
-            <li key={row.key} className="flex flex-col gap-1">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="flex items-baseline gap-2 text-[0.8125rem]">
-                  {t(row.labelKey)}
-                  {row.key === 'license' ? (
-                    <span className="text-xs text-faint">
-                      {t('dashboard.byType.informational')}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-xs text-muted tabular-nums">{row.count}</span>
-              </div>
-              <div aria-hidden="true" className="h-1 w-full rounded-full bg-hover">
-                <div
-                  className="h-1 rounded-full bg-accent/60"
-                  style={{ width: `${String((row.count / max) * 100)}%` }}
-                />
-              </div>
+            <li key={row.key}>
+              <Link
+                to="/findings"
+                search={{ type: row.key }}
+                className="-mx-2 flex flex-col gap-1 rounded-md px-2 py-1 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="flex items-baseline gap-2 text-[0.8125rem]">
+                    {t(row.labelKey)}
+                    {row.key === 'license' ? (
+                      <span className="text-xs text-faint">
+                        {t('dashboard.byType.informational')}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-xs text-muted tabular-nums">{row.count}</span>
+                </div>
+                <div aria-hidden="true" className="h-1 w-full rounded-full bg-hover">
+                  <div
+                    className="h-1 rounded-full bg-accent/60"
+                    style={{ width: `${String((row.count / max) * 100)}%` }}
+                  />
+                </div>
+              </Link>
             </li>
           ))}
         </ul>
