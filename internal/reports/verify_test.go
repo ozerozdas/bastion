@@ -271,6 +271,11 @@ func TestFixPlanReadsVerificationCounts(t *testing.T) {
 	// The branch scan drops lodash (the promise), keeps minimist and introduces
 	// express.
 	express := namedFinding(asset.ID, "CVE-2026-0003", "express", "4.17.0", "4.19.2", findings.SeverityMedium)
+	// The bumped package shows up as a new outdated finding (its fingerprint
+	// carries the version); it is not an introduced vulnerability.
+	bumped := fixableFinding(asset.ID, "outdated", "lodash", "4.17.21", "4.17.22", findings.SeverityLow)
+	bumped.Type = findings.TypeOutdated
+	bumped.Fingerprint = findings.Fingerprint(asset.ID, bumped)
 	branchScan, err := sqlcdb.New(db).CreateScan(ctx, sqlcdb.CreateScanParams{
 		AssetID:     asset.ID,
 		Status:      "queued",
@@ -283,7 +288,7 @@ func TestFixPlanReadsVerificationCounts(t *testing.T) {
 	if err := store.SaveScanResult(ctx, db, branchScan.ID, store.ScanResult{
 		Status:     store.ScanStatusSucceeded,
 		FinishedAt: at(12),
-		Findings:   []findings.Finding{minimist, express},
+		Findings:   []findings.Finding{minimist, express, bumped},
 	}); err != nil {
 		t.Fatalf("SaveScanResult: %v", err)
 	}
@@ -328,7 +333,7 @@ func TestFixPlanReadsVerificationCounts(t *testing.T) {
 		t.Errorf("promised/closed = %d/%d, want 1/1", verification.Promised, verification.Closed)
 	}
 	if verification.Introduced != 1 || len(verification.IntroducedFindingIDs) != 1 {
-		t.Errorf("introduced = %d (ids %v), want one", verification.Introduced, verification.IntroducedFindingIDs)
+		t.Errorf("introduced = %d (ids %v), want only the express vulnerability", verification.Introduced, verification.IntroducedFindingIDs)
 	}
 	if verification.HeadSHA != "head-sha" || verification.ScanID != branchScan.ID {
 		t.Errorf("verification = %+v, want branch scan %d at head-sha", verification, branchScan.ID)

@@ -2920,8 +2920,9 @@ export interface components {
             /** @description How many promised findings the branch scan no longer reports. */
             closed: number;
             /**
-             * @description How many findings the branch scan reports that the default-branch
-             *     scan did not; `introduced_finding_ids` names them.
+             * @description How many vulnerability findings the branch scan reports that the
+             *     default-branch scan did not; `introduced_finding_ids` names them.
+             *     Other finding types (such as outdated packages) are not counted.
              */
             introduced: number;
             /** @description The introduced findings, by id. Empty when there are none. */

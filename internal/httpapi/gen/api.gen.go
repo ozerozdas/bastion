@@ -1907,8 +1907,9 @@ type FixPlanVerification struct {
 	// on GitHub when the verification started.
 	HeadSha string `json:"head_sha"`
 
-	// Introduced How many findings the branch scan reports that the default-branch
-	// scan did not; `introduced_finding_ids` names them.
+	// Introduced How many vulnerability findings the branch scan reports that the
+	// default-branch scan did not; `introduced_finding_ids` names them.
+	// Other finding types (such as outdated packages) are not counted.
 	Introduced int `json:"introduced"`
 
 	// IntroducedFindingIds The introduced findings, by id. Empty when there are none.

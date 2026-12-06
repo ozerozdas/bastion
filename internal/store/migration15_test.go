@@ -54,4 +54,46 @@ func TestMigration15KeepsScansAndAcceptsVerify(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO scans (asset_id, status, "trigger", ref_override) VALUES (1, 'queued', 'verify', 'abc')`); err != nil {
 		t.Fatalf("insert verify scan: %v", err)
 	}
+
+	// Populate both scans so Down has rows to keep and rows to remove.
+	if _, err := db.ExecContext(ctx, `INSERT INTO findings (scan_id, asset_id, type, fingerprint, severity, title, scanner) VALUES (1, 1, 'vulnerability', 'fp-cli', 'high', 'kept', 'trivy')`); err != nil {
+		t.Fatalf("insert cli finding: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO findings (scan_id, asset_id, type, fingerprint, severity, title, scanner) VALUES (2, 1, 'vulnerability', 'fp-verify', 'high', 'branch', 'trivy')`); err != nil {
+		t.Fatalf("insert verify finding: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO scanner_runs (scan_id, scanner) VALUES (2, 'grype')`); err != nil {
+		t.Fatalf("insert verify scanner run: %v", err)
+	}
+
+	if _, err := provider.DownTo(ctx, 14); err != nil {
+		t.Fatalf("DownTo(14): %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scans`).Scan(&scans); err != nil {
+		t.Fatalf("count scans after Down: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM scanner_runs`).Scan(&runs); err != nil {
+		t.Fatalf("count scanner runs after Down: %v", err)
+	}
+	var countFindings int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM findings`).Scan(&countFindings); err != nil {
+		t.Fatalf("count findings after Down: %v", err)
+	}
+	if scans != 1 || runs != 1 || countFindings != 1 {
+		t.Fatalf("after Down scans/scanner_runs/findings = %d/%d/%d, want 1/1/1", scans, runs, countFindings)
+	}
+	var trigger string
+	if err := db.QueryRowContext(ctx, `SELECT "trigger" FROM scans WHERE id = 1`).Scan(&trigger); err != nil {
+		t.Fatalf("read surviving scan: %v", err)
+	}
+	if trigger != "cli" {
+		t.Fatalf("surviving scan trigger = %q, want cli", trigger)
+	}
+	var fingerprint string
+	if err := db.QueryRowContext(ctx, `SELECT fingerprint FROM findings WHERE scan_id = 1`).Scan(&fingerprint); err != nil {
+		t.Fatalf("read surviving finding: %v", err)
+	}
+	if fingerprint != "fp-cli" {
+		t.Fatalf("surviving finding = %q, want fp-cli", fingerprint)
+	}
 }

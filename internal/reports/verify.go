@@ -275,11 +275,17 @@ func (s *Service) countVerification(ctx context.Context, row sqlcdb.ListFixPlanV
 			verification.Closed++
 		}
 	}
-	verification.Introduced = len(diff.New)
+	// Introduced uses the promise's scope: vulnerabilities only. An outdated
+	// finding fingerprints the package version, so every upgrade would
+	// otherwise report the bumped package as a new finding.
 	verification.IntroducedFindingIDs = make([]int64, 0, len(diff.New))
 	for _, finding := range diff.New {
+		if finding.Type != string(findings.TypeVulnerability) {
+			continue
+		}
 		verification.IntroducedFindingIDs = append(verification.IntroducedFindingIDs, finding.ID)
 	}
+	verification.Introduced = len(verification.IntroducedFindingIDs)
 }
 
 // decodeFingerprints reads the stored promise. A value that cannot be decoded

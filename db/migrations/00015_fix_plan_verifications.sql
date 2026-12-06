@@ -34,8 +34,6 @@ SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, err
 DROP TABLE scans;
 ALTER TABLE scans_new RENAME TO scans;
 CREATE INDEX idx_scans_asset ON scans (asset_id);
-COMMIT;
-PRAGMA foreign_keys = ON;
 
 CREATE TABLE fix_plan_verifications (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,13 +51,23 @@ CREATE TABLE fix_plan_verifications (
 );
 
 CREATE INDEX idx_fix_plan_verifications_asset ON fix_plan_verifications (asset_id);
+COMMIT;
+PRAGMA foreign_keys = ON;
 
 -- +goose Down
-DROP TABLE fix_plan_verifications;
--- A branch scan has no place in the old shape, so it and its findings go.
-DELETE FROM scans WHERE "trigger" = 'verify';
 PRAGMA foreign_keys = OFF;
 BEGIN;
+DROP TABLE fix_plan_verifications;
+-- A branch scan has no place in the old shape, so it and its results go. The
+-- rebuild runs with foreign keys off, so the cascade does not fire: the child
+-- rows are deleted explicitly instead of being left orphaned.
+DELETE FROM findings WHERE scan_id IN (SELECT id FROM scans WHERE "trigger" = 'verify');
+DELETE FROM packages WHERE scan_id IN (SELECT id FROM scans WHERE "trigger" = 'verify');
+DELETE FROM scanner_runs WHERE scan_id IN (SELECT id FROM scans WHERE "trigger" = 'verify');
+UPDATE findings
+SET first_seen_scan_id = NULL
+WHERE first_seen_scan_id IN (SELECT id FROM scans WHERE "trigger" = 'verify');
+DELETE FROM scans WHERE "trigger" = 'verify';
 CREATE TABLE scans_old (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id    INTEGER NOT NULL REFERENCES assets (id) ON DELETE CASCADE,
