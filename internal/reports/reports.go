@@ -37,6 +37,9 @@ type Service struct {
 	// nil means the endpoint answers "not configured".
 	newGitHub PullRequestClientFactory
 	tokens    GitTokenSource
+	// scans queues the branch scan a fix plan verification runs (#207). Nil
+	// means the verify endpoint answers "not configured".
+	scans ScanEnqueuer
 }
 
 // EPSSLookup resolves a CVE to its EPSS prediction. *epss.Service implements

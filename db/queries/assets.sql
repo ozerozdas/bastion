@@ -94,6 +94,9 @@ WITH newest_scan AS (
         SELECT MAX(s2.id)
         FROM scans s2
         WHERE s2.asset_id = s.asset_id
+          -- A branch scan (fix plan verification, #207) is not the asset's
+          -- last scan.
+          AND s2.ref_override IS NULL
     )
 )
 SELECT
@@ -139,6 +142,9 @@ WITH newest_scan AS (
         SELECT MAX(s2.id)
         FROM scans s2
         WHERE s2.asset_id = s.asset_id
+          -- A branch scan (fix plan verification, #207) is not the asset's
+          -- last scan.
+          AND s2.ref_override IS NULL
     )
 ),
 last_succeeded AS (
@@ -149,6 +155,7 @@ last_succeeded AS (
           SELECT MAX(s2.id)
           FROM scans s2
           WHERE s2.asset_id = s.asset_id AND s2.status = 'succeeded'
+            AND s2.ref_override IS NULL
       )
 ),
 open_severity AS (

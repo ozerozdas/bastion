@@ -15,6 +15,7 @@ import (
 // Final scan statuses (PROJECT_SPEC.md §5 scans.status). queued and running are
 // intermediate: StartScan queues a scan, MarkScanRunning moves it on.
 const (
+	ScanStatusQueued    = "queued"
 	ScanStatusSucceeded = "succeeded"
 	ScanStatusFailed    = "failed"
 	ScanStatusCanceled  = "canceled"
@@ -27,8 +28,13 @@ const ScanTriggerCLI = "cli"
 // bastion's programmatic surface (bastion mcp); serve's handoff poller runs it.
 const ScanTriggerAPI = "api"
 
+// ScanTriggerVerify is the scans.trigger value for a fix plan verification: a
+// scan of a pull request's head commit (#207). The scan carries ref_override,
+// so it never becomes the asset's current scan.
+const ScanTriggerVerify = "verify"
+
 // scanStatusQueued is the state StartScan creates a scan in.
-const scanStatusQueued = "queued"
+const scanStatusQueued = ScanStatusQueued
 
 // GetOrCreateAsset resolves the asset a scan targets and returns it with its
 // real id, creating the row the first time the target is seen. A repeat target

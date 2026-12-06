@@ -243,7 +243,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND (sqlc.narg(asset_id) IS NULL OR f.asset_id = sqlc.narg(asset_id))
   AND (sqlc.narg(fingerprint) IS NULL OR f.fingerprint = sqlc.narg(fingerprint))
@@ -367,7 +371,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND (sqlc.narg(asset_id) IS NULL OR f.asset_id = sqlc.narg(asset_id))
   AND (sqlc.narg(fingerprint) IS NULL OR f.fingerprint = sqlc.narg(fingerprint))

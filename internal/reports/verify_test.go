@@ -1,0 +1,353 @@
+package reports_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ozerozdas/bastion/internal/connections"
+	"github.com/ozerozdas/bastion/internal/connections/github"
+	"github.com/ozerozdas/bastion/internal/findings"
+	"github.com/ozerozdas/bastion/internal/fixplan"
+	"github.com/ozerozdas/bastion/internal/reports"
+	"github.com/ozerozdas/bastion/internal/store"
+	"github.com/ozerozdas/bastion/internal/store/sqlcdb"
+)
+
+// namedFinding builds a fixable finding and recomputes its fingerprint after
+// the package fields are set, so the same advisory matches across scans.
+func namedFinding(assetID int64, ruleID, pkg, installed, fixed string, severity findings.Severity) findings.Finding {
+	finding := fixableFinding(assetID, ruleID, pkg, installed, fixed, severity)
+	finding.Fingerprint = findings.Fingerprint(assetID, finding)
+	return finding
+}
+
+// seedGitHubAsset seeds a repo asset linked to a GitHub connection, the shape a
+// pull request and a verification need.
+func seedGitHubAsset(t *testing.T, db *sql.DB, ref string) findings.Asset {
+	t.Helper()
+
+	ctx := context.Background()
+	asset := seedAsset(t, db, findings.AssetKindRepo, ref, ref)
+	conn, err := sqlcdb.New(db).CreateConnection(ctx, sqlcdb.CreateConnectionParams{
+		Kind: connections.KindGitHub,
+		Name: ref,
+	})
+	if err != nil {
+		t.Fatalf("CreateConnection(%q): %v", ref, err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE assets SET connection_id = ? WHERE id = ?", conn.ID, asset.ID); err != nil {
+		t.Fatalf("link asset %d to connection %d: %v", asset.ID, conn.ID, err)
+	}
+	return asset
+}
+
+// recordPullRequest stores the pull request a fix plan step has.
+func recordPullRequest(t *testing.T, db *sql.DB, assetID int64, ecosystem, pkg, target, branch string) {
+	t.Helper()
+
+	err := sqlcdb.New(db).UpsertFixPlanPullRequest(context.Background(), sqlcdb.UpsertFixPlanPullRequestParams{
+		AssetID:   assetID,
+		Ecosystem: ecosystem,
+		Package:   pkg,
+		Target:    target,
+		Branch:    branch,
+		Number:    7,
+		Url:       "https://github.com/acme/app/pull/7",
+		Manifest:  "package.json",
+		CreatedAt: at(9).UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("UpsertFixPlanPullRequest: %v", err)
+	}
+}
+
+// fakeScanEnqueuer records the queued branch scan and creates its row, so the
+// verification read can join it.
+type fakeScanEnqueuer struct {
+	db      *sql.DB
+	calls   int
+	assetID int64
+	trigger string
+	ref     string
+}
+
+func (f *fakeScanEnqueuer) EnqueueRef(ctx context.Context, assetID int64, trigger, ref string) (int64, error) {
+	f.calls++
+	f.assetID, f.trigger, f.ref = assetID, trigger, ref
+	scan, err := sqlcdb.New(f.db).CreateScan(ctx, sqlcdb.CreateScanParams{
+		AssetID:     assetID,
+		Status:      "queued",
+		Trigger:     trigger,
+		RefOverride: sql.NullString{String: ref, Valid: ref != ""},
+	})
+	if err != nil {
+		return 0, err
+	}
+	return scan.ID, nil
+}
+
+// fakeTokenSource answers for a GitHub connection.
+type fakeTokenSource struct{ kind string }
+
+func (f fakeTokenSource) ConnectionToken(context.Context, int64) (string, error) {
+	return "token", nil
+}
+
+func (f fakeTokenSource) ConnectionKind(context.Context, int64) (string, error) {
+	return f.kind, nil
+}
+
+// fakePullRequestClient resolves one branch. Every other call the verification
+// does not make fails loudly.
+type fakePullRequestClient struct {
+	sha  string
+	refs []string
+}
+
+func (f *fakePullRequestClient) ResolveSHA(_ context.Context, _, _, ref string) (string, error) {
+	f.refs = append(f.refs, ref)
+	return f.sha, nil
+}
+
+func (f *fakePullRequestClient) Repo(context.Context, string, string) (github.Repo, error) {
+	return github.Repo{}, errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) RefSHA(context.Context, string, string, string) (string, bool, error) {
+	return "", false, errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) File(context.Context, string, string, string, string) (github.File, error) {
+	return github.File{}, errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) CreateRef(context.Context, string, string, string, string) error {
+	return errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) DeleteRef(context.Context, string, string, string) error {
+	return errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) PullRequest(context.Context, string, string, int) (github.PullRequest, error) {
+	return github.PullRequest{}, errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) PutFile(context.Context, github.PutFileInput) (github.File, error) {
+	return github.File{}, errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) CreatePullRequest(context.Context, github.PullRequestInput) (github.PullRequest, error) {
+	return github.PullRequest{}, errUnexpectedCall
+}
+
+func (f *fakePullRequestClient) PullRequestsForHead(context.Context, string, string, string) ([]github.PullRequest, error) {
+	return nil, errUnexpectedCall
+}
+
+var errUnexpectedCall = errors.New("fake pull request client: unexpected call")
+
+// TestOpenFixPlanVerificationEnqueuesBranchScan proves the verify endpoint
+// resolves the recorded pull request's branch, queues a verify scan of its head
+// commit and records the step's promise.
+func TestOpenFixPlanVerificationEnqueuesBranchScan(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	asset := seedGitHubAsset(t, db, "acme/app")
+
+	lodash := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.0", "4.17.21", findings.SeverityCritical)
+	seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(10), lodash)
+	recordPullRequest(t, db, asset.ID, "npm", "lodash", "4.17.21", "bastion/bump-lodash-4.17.21")
+
+	enqueuer := &fakeScanEnqueuer{db: db}
+	client := &fakePullRequestClient{sha: "head-sha"}
+	service, err := reports.NewService(db,
+		reports.WithGitHub(func(string) (reports.PullRequestClient, error) { return client, nil }, fakeTokenSource{kind: connections.KindGitHub}),
+		reports.WithScanEnqueuer(enqueuer),
+	)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	verification, err := service.OpenFixPlanVerification(ctx, asset.ID, reports.VerificationInput{
+		Ecosystem: "npm",
+		Package:   "lodash",
+		Target:    "4.17.21",
+	})
+	if err != nil {
+		t.Fatalf("OpenFixPlanVerification: %v", err)
+	}
+
+	if len(client.refs) != 1 || client.refs[0] != "bastion/bump-lodash-4.17.21" {
+		t.Errorf("resolved refs = %v, want the recorded branch", client.refs)
+	}
+	if enqueuer.calls != 1 {
+		t.Fatalf("EnqueueRef calls = %d, want 1", enqueuer.calls)
+	}
+	if enqueuer.assetID != asset.ID {
+		t.Errorf("enqueued asset = %d, want %d", enqueuer.assetID, asset.ID)
+	}
+	if enqueuer.trigger != store.ScanTriggerVerify {
+		t.Errorf("enqueued trigger = %q, want %q", enqueuer.trigger, store.ScanTriggerVerify)
+	}
+	if enqueuer.ref != "head-sha" {
+		t.Errorf("enqueued ref = %q, want head-sha", enqueuer.ref)
+	}
+	if verification.Status != store.ScanStatusQueued || verification.HeadSHA != "head-sha" || verification.Promised != 1 {
+		t.Errorf("verification = %+v, want queued at head-sha with one promised finding", verification)
+	}
+
+	records, err := sqlcdb.New(db).ListFixPlanVerifications(ctx, asset.ID)
+	if err != nil {
+		t.Fatalf("ListFixPlanVerifications: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("recorded verifications = %d, want 1", len(records))
+	}
+	record := records[0]
+	if record.ScanID != verification.ScanID {
+		t.Errorf("recorded scan = %d, want %d", record.ScanID, verification.ScanID)
+	}
+	if record.PullNumber != 7 || record.HeadSha != "head-sha" {
+		t.Errorf("record = %+v, want pull 7 at head-sha", record)
+	}
+	var promised []string
+	if err := json.Unmarshal([]byte(record.PromisedFingerprints), &promised); err != nil {
+		t.Fatalf("decode promised fingerprints: %v", err)
+	}
+	if len(promised) != 1 || promised[0] != lodash.Fingerprint {
+		t.Errorf("promised = %v, want [%s]", promised, lodash.Fingerprint)
+	}
+}
+
+// TestOpenFixPlanVerificationNeedsPullRequest proves a step without a recorded
+// pull request is refused instead of scanning an unknown branch.
+func TestOpenFixPlanVerificationNeedsPullRequest(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	asset := seedGitHubAsset(t, db, "acme/app")
+
+	lodash := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.0", "4.17.21", findings.SeverityCritical)
+	seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(10), lodash)
+
+	enqueuer := &fakeScanEnqueuer{db: db}
+	service, err := reports.NewService(db,
+		reports.WithGitHub(func(string) (reports.PullRequestClient, error) { return &fakePullRequestClient{sha: "head-sha"}, nil }, fakeTokenSource{kind: connections.KindGitHub}),
+		reports.WithScanEnqueuer(enqueuer),
+	)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	_, err = service.OpenFixPlanVerification(ctx, asset.ID, reports.VerificationInput{
+		Ecosystem: "npm",
+		Package:   "lodash",
+		Target:    "4.17.21",
+	})
+	if !errors.Is(err, reports.ErrVerificationNoPullRequest) {
+		t.Fatalf("error = %v, want ErrVerificationNoPullRequest", err)
+	}
+	if enqueuer.calls != 0 {
+		t.Errorf("EnqueueRef calls = %d, want 0", enqueuer.calls)
+	}
+}
+
+// TestFixPlanReadsVerificationCounts proves a plan read attaches the step's
+// verification and counts what the succeeded branch scan closed and introduced
+// against its base scan.
+func TestFixPlanReadsVerificationCounts(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	asset := seedAsset(t, db, findings.AssetKindRepo, "acme/app", "acme/app")
+
+	lodash := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.0", "4.17.21", findings.SeverityCritical)
+	minimist := namedFinding(asset.ID, "CVE-2026-0002", "minimist", "1.2.5", "1.2.8", findings.SeverityHigh)
+	baseScanID := seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(10), lodash, minimist)
+
+	// The branch scan drops lodash (the promise), keeps minimist and introduces
+	// express.
+	express := namedFinding(asset.ID, "CVE-2026-0003", "express", "4.17.0", "4.19.2", findings.SeverityMedium)
+	branchScan, err := sqlcdb.New(db).CreateScan(ctx, sqlcdb.CreateScanParams{
+		AssetID:     asset.ID,
+		Status:      "queued",
+		Trigger:     store.ScanTriggerVerify,
+		RefOverride: sql.NullString{String: "head-sha", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("CreateScan: %v", err)
+	}
+	if err := store.SaveScanResult(ctx, db, branchScan.ID, store.ScanResult{
+		Status:     store.ScanStatusSucceeded,
+		FinishedAt: at(12),
+		Findings:   []findings.Finding{minimist, express},
+	}); err != nil {
+		t.Fatalf("SaveScanResult: %v", err)
+	}
+
+	encoded, err := json.Marshal([]string{lodash.Fingerprint})
+	if err != nil {
+		t.Fatalf("encode promised: %v", err)
+	}
+	if err := sqlcdb.New(db).UpsertFixPlanVerification(ctx, sqlcdb.UpsertFixPlanVerificationParams{
+		AssetID:              asset.ID,
+		Ecosystem:            "npm",
+		Package:              "lodash",
+		Target:               "4.17.21",
+		PullNumber:           7,
+		HeadSha:              "head-sha",
+		BaseScanID:           baseScanID,
+		ScanID:               branchScan.ID,
+		PromisedFingerprints: string(encoded),
+		CreatedAt:            at(11).UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("UpsertFixPlanVerification: %v", err)
+	}
+
+	service, err := reports.NewService(db)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	plan, err := service.FixPlan(ctx, asset.ID)
+	if err != nil {
+		t.Fatalf("FixPlan: %v", err)
+	}
+
+	verified := stepFor(t, plan, "lodash")
+	verification := verified.Verification
+	if verification == nil {
+		t.Fatalf("lodash step has no verification")
+	}
+	if verification.Status != store.ScanStatusSucceeded {
+		t.Errorf("status = %q, want succeeded", verification.Status)
+	}
+	if verification.Promised != 1 || verification.Closed != 1 {
+		t.Errorf("promised/closed = %d/%d, want 1/1", verification.Promised, verification.Closed)
+	}
+	if verification.Introduced != 1 || len(verification.IntroducedFindingIDs) != 1 {
+		t.Errorf("introduced = %d (ids %v), want one", verification.Introduced, verification.IntroducedFindingIDs)
+	}
+	if verification.HeadSHA != "head-sha" || verification.ScanID != branchScan.ID {
+		t.Errorf("verification = %+v, want branch scan %d at head-sha", verification, branchScan.ID)
+	}
+
+	if other := stepFor(t, plan, "minimist"); other.Verification != nil {
+		t.Errorf("minimist verification = %+v, want nil", other.Verification)
+	}
+}
+
+// stepFor returns the plan step of one package.
+func stepFor(t *testing.T, plan fixplan.Plan, pkg string) fixplan.Step {
+	t.Helper()
+
+	for _, step := range plan.Steps {
+		if step.Package == pkg {
+			return step
+		}
+	}
+	t.Fatalf("plan has no step for %q: %+v", pkg, plan.Steps)
+	return fixplan.Step{}
+}
