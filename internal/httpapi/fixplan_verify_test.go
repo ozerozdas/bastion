@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"github.com/ozerozdas/bastion/internal/fixplan"
 	"net/http"
 	"strings"
 	"testing"
@@ -180,4 +181,26 @@ func fixPlanVerification(t *testing.T, ts *testServer, cookie *http.Cookie, asse
 		t.Fatalf("fix plan has no steps: %+v", plan)
 	}
 	return plan.Steps[0].Verification
+}
+
+// TestFixPlanVerificationResponseMapsIntroduced keeps the introduced finding
+// ids on the wire, and sends an empty list rather than null when there are none.
+func TestFixPlanVerificationResponseMapsIntroduced(t *testing.T) {
+	if fixPlanVerificationResponse(nil) != nil {
+		t.Fatal("nil verification should map to nil")
+	}
+	got := fixPlanVerificationResponse(&fixplan.Verification{
+		Status: "succeeded", ScanID: 7, HeadSHA: fakeHeadSHA,
+		Promised: 3, Closed: 2, Introduced: 1, IntroducedFindingIDs: []int64{42},
+	})
+	if got.Closed != 2 || got.Promised != 3 || got.Introduced != 1 {
+		t.Errorf("counts = %d/%d/%d, want closed 2 of 3, 1 introduced", got.Closed, got.Promised, got.Introduced)
+	}
+	if len(got.IntroducedFindingIds) != 1 || got.IntroducedFindingIds[0] != 42 {
+		t.Errorf("introduced ids = %v, want [42]", got.IntroducedFindingIds)
+	}
+	empty := fixPlanVerificationResponse(&fixplan.Verification{Status: "succeeded"})
+	if empty.IntroducedFindingIds == nil {
+		t.Error("introduced ids = nil, want an empty list")
+	}
 }

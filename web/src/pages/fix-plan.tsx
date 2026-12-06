@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 
 import type { Asset } from '../api/assets'
@@ -8,9 +8,11 @@ import { allFindingsQuery, type Finding } from '../api/findings'
 import {
   fixPlanQuery,
   useOpenFixPlanPullRequest,
+  useVerifyFixPlanPullRequest,
   type FixPlanNoFix,
   type FixPlanPullRequestRequest,
   type FixPlanStep,
+  type FixPlanVerification,
 } from '../api/fixplan'
 import {
   DataTable,
@@ -27,6 +29,7 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { useDelayedClose } from '../components/ui/presence'
 import { severityLabel, severityTone } from '../lib/finding-labels'
+import { verificationPending } from '../lib/fixplan-verify'
 import { t, useT } from '../lib/i18n'
 import { manifestPath } from '../lib/manifests'
 
@@ -187,7 +190,12 @@ export function FixPlanPanel({
         >
           <PlanTable
             rows={steps}
-            columns={stepColumns(expanded, toggle, canOpenPullRequest ? setPrStep : undefined)}
+            columns={stepColumns(
+              expanded,
+              toggle,
+              canOpenPullRequest ? setPrStep : undefined,
+              selected.id,
+            )}
             rowKey={(step) => planRowKey('step', step.ecosystem, step.package)}
             expanded={expanded}
             onToggle={toggle}
@@ -372,11 +380,12 @@ function ExpandAction({
   )
 }
 
-/** stepColumns is the fix plan row: package, upgrade, what it closes, score and actions. */
+/** stepColumns is the fix plan row: package, upgrade, what it closes, score, verification and actions. */
 function stepColumns(
   expanded: ReadonlySet<string>,
   onToggle: (key: string) => void,
-  onOpenPullRequest?: (step: FixPlanStep) => void,
+  onOpenPullRequest: ((step: FixPlanStep) => void) | undefined,
+  assetId: number,
 ): DataTableColumn<FixPlanStep>[] {
   return [
     {
@@ -414,6 +423,13 @@ function stepColumns(
           {Math.round(step.score)}
         </span>
       ),
+    },
+    {
+      id: 'verification',
+      header: t('fixPlan.column.verification'),
+      headerClassName: 'pl-3',
+      cellClassName: 'py-2 pl-3 align-top',
+      cell: (step) => <StepVerification assetId={assetId} step={step} />,
     },
     {
       id: 'actions',
@@ -471,6 +487,13 @@ function noFixColumns(
       header: t('fixPlan.column.score'),
       headerClassName: 'pl-3',
       cellClassName: `${cellClass} tabular-nums`,
+      cell: () => <span className="text-faint">—</span>,
+    },
+    {
+      id: 'verification',
+      header: t('fixPlan.column.verification'),
+      headerClassName: 'pl-3',
+      cellClassName: 'py-2 pl-3 align-top',
       cell: () => <span className="text-faint">—</span>,
     },
     {
@@ -661,6 +684,125 @@ function StepPullRequestAction({
     >
       {t('fixPlan.pr.action')}
     </Button>
+  )
+}
+
+/**
+ * StepVerification is #207 on one row: the Verify action for a recorded pull
+ * request, its status while the branch scan runs, and the outcome once it
+ * settles. The button lives here rather than in Actions so the result and the
+ * way to refresh it stay together.
+ */
+function StepVerification({
+  assetId,
+  step,
+}: {
+  assetId: number
+  step: FixPlanStep
+}) {
+  const t = useT()
+  const verify = useVerifyFixPlanPullRequest(assetId)
+  const verification = step.verification
+
+  if (step.pull_request === undefined) {
+    return <span className="text-faint">—</span>
+  }
+
+  const pending = verificationPending(verification)
+  const settledFailed =
+    verification?.status === 'failed' || verification?.status === 'canceled'
+  const label = verify.isPending
+    ? t('fixPlan.verify.starting')
+    : verification === undefined
+      ? t('fixPlan.verify.action')
+      : settledFailed
+        ? t('fixPlan.verify.retry')
+        : t('fixPlan.verify.again')
+
+  return (
+    <span className="flex max-w-[34ch] flex-col items-start gap-1">
+      {verification === undefined ? (
+        <span className="text-[0.6875rem] text-faint">
+          {t('fixPlan.verify.notVerified')}
+        </span>
+      ) : null}
+      {pending && verification !== undefined ? (
+        <Link
+          to="/scans/$scanId/diff"
+          params={{ scanId: String(verification.scan_id) }}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+          className="text-[0.6875rem] text-muted underline"
+        >
+          {t('fixPlan.verify.pending', { scan: verification.scan_id })}
+        </Link>
+      ) : null}
+      {verification?.status === 'succeeded' ? (
+        <VerificationOutcome verification={verification} />
+      ) : null}
+      {settledFailed ? (
+        <span className="text-[0.6875rem] text-critical">
+          {verification.status === 'canceled'
+            ? t('fixPlan.verify.canceled')
+            : t('fixPlan.verify.failed')}
+        </span>
+      ) : null}
+      {pending ? null : (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={verify.isPending}
+          onClick={(event) => {
+            event.stopPropagation()
+            verify.mutate({
+              ecosystem: step.ecosystem,
+              package: step.package,
+              target: step.target_version,
+            })
+          }}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          {label}
+        </Button>
+      )}
+      {verify.isError ? <ErrorNote error={verify.error} /> : null}
+    </span>
+  )
+}
+
+/** VerificationOutcome is what the branch scan closed, and what it introduced. */
+function VerificationOutcome({
+  verification,
+}: {
+  verification: FixPlanVerification
+}) {
+  const t = useT()
+  return (
+    <>
+      <span className="text-[0.6875rem] text-muted">
+        {t('fixPlan.verify.closed', {
+          closed: verification.closed,
+          promised: verification.promised,
+        })}
+      </span>
+      {verification.introduced > 0 ? (
+        <>
+          <span className="text-[0.6875rem] text-medium">
+            {t('fixPlan.verify.introduced', { count: verification.introduced })}
+          </span>
+          <Link
+            to="/scans/$scanId/diff"
+            params={{ scanId: String(verification.scan_id) }}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="text-[0.6875rem] text-medium underline"
+          >
+            {t('fixPlan.verify.seeScan', { scan: verification.scan_id })}
+          </Link>
+        </>
+      ) : null}
+    </>
   )
 }
 
