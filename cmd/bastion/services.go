@@ -58,6 +58,22 @@ type serverServices struct {
 	llm          *localllm.Service
 }
 
+// lazyScanEnqueuer forwards to the scan manager the reports service was built
+// before. The manager's notifier needs reports, so the manager comes later in
+// newServerServices; until it exists the fix plan verification endpoint answers
+// 503 instead of panicking.
+type lazyScanEnqueuer struct {
+	manager *jobs.Manager
+}
+
+// EnqueueRef queues a scan once the manager exists.
+func (l *lazyScanEnqueuer) EnqueueRef(ctx context.Context, assetID int64, trigger, ref string) (int64, error) {
+	if l.manager == nil {
+		return 0, reports.ErrVerificationUnavailable
+	}
+	return l.manager.EnqueueRef(ctx, assetID, trigger, ref)
+}
+
 // newServerServices opens the database and builds every service a server-mode
 // process needs. The caller closes the result once, which stops the worker
 // pool before releasing the database and the Trivy handles.
@@ -133,6 +149,7 @@ func newServerServices(ctx context.Context, paths app.Paths, port, concurrency i
 	// repository scans are unchanged until the user turns it on.
 	services.sast = newOpengrepModule(paths)
 
+	verificationScans := &lazyScanEnqueuer{}
 	services.reports, err = reports.NewService(db,
 		reports.WithEPSS(services.epss),
 		// The fix plan pull request (#47) edits a manifest through the GitHub
@@ -143,6 +160,9 @@ func newServerServices(ctx context.Context, paths app.Paths, port, concurrency i
 			},
 			services.connections,
 		),
+		// The verification endpoint (#207) queues its branch scan on the
+		// manager built below, once it exists.
+		reports.WithScanEnqueuer(verificationScans),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create reports service: %w", err)
@@ -194,6 +214,7 @@ func newServerServices(ctx context.Context, paths app.Paths, port, concurrency i
 	if err != nil {
 		return nil, err
 	}
+	verificationScans.manager = services.scanManager
 
 	services.assets, err = assets.NewService(db,
 		assets.WithScanManager(services.scanManager),

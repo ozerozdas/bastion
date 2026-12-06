@@ -1887,6 +1887,59 @@ type FixPlanStep struct {
 
 	// TargetVersion The version that closes every finding of the step.
 	TargetVersion string `json:"target_version"`
+
+	// Verification The outcome of scanning a fix plan pull request's head commit (#207),
+	// compared with the asset's default-branch scan. Present on a step only
+	// once a verification was queued. `closed` and `introduced` are meaningful
+	// only when `status` is `succeeded`; before that they are `0`.
+	Verification *FixPlanVerification `json:"verification,omitempty"`
+}
+
+// FixPlanVerification The outcome of scanning a fix plan pull request's head commit (#207),
+// compared with the asset's default-branch scan. Present on a step only
+// once a verification was queued. `closed` and `introduced` are meaningful
+// only when `status` is `succeeded`; before that they are `0`.
+type FixPlanVerification struct {
+	// Closed How many promised findings the branch scan no longer reports.
+	Closed int `json:"closed"`
+
+	// HeadSha The pull request branch's commit the scan was queued for, resolved
+	// on GitHub when the verification started.
+	HeadSha string `json:"head_sha"`
+
+	// Introduced How many findings the branch scan reports that the default-branch
+	// scan did not; `introduced_finding_ids` names them.
+	Introduced int `json:"introduced"`
+
+	// IntroducedFindingIds The introduced findings, by id. Empty when there are none.
+	IntroducedFindingIds []int64 `json:"introduced_finding_ids"`
+
+	// Promised How many of the step's findings the verification asks the scan to close.
+	Promised int `json:"promised"`
+
+	// ScanId The branch scan the verification queued. It carries the pull
+	// request's head commit as its ref override, so it never becomes the
+	// asset's current scan.
+	ScanId int64 `json:"scan_id"`
+
+	// Status Lifecycle state of a scan.
+	Status ScanStatus `json:"status"`
+}
+
+// FixPlanVerificationRequest One fix plan step to verify (#207). The three identifiers must match a
+// step of the asset's current plan; the step's recorded pull request is
+// what gets scanned.
+type FixPlanVerificationRequest struct {
+	// Ecosystem Examples: npm, go
+	Ecosystem string `json:"ecosystem"`
+
+	// Package Examples: lodash
+	Package string `json:"package"`
+
+	// Target The step's exact target version.
+	//
+	// Examples: 4.17.21
+	Target string `json:"target"`
 }
 
 // Health Liveness of the local API.
@@ -3119,6 +3172,9 @@ type CreateAssetJSONRequestBody = CreateAssetRequest
 // OpenFixPlanPullRequestJSONRequestBody defines body for OpenFixPlanPullRequest for application/json ContentType.
 type OpenFixPlanPullRequestJSONRequestBody = FixPlanPullRequestRequest
 
+// VerifyFixPlanPullRequestJSONRequestBody defines body for VerifyFixPlanPullRequest for application/json ContentType.
+type VerifyFixPlanPullRequestJSONRequestBody = FixPlanVerificationRequest
+
 // SetAssetLinkJSONRequestBody defines body for SetAssetLink for application/json ContentType.
 type SetAssetLinkJSONRequestBody = SetAssetLinkRequest
 
@@ -3357,6 +3413,9 @@ type ServerInterface interface {
 	// OpenFixPlanPullRequest Open a GitHub pull request for one fix plan step.
 	// (POST /api/assets/{id}/fix-plan/pull-request)
 	OpenFixPlanPullRequest(w http.ResponseWriter, r *http.Request, id AssetID)
+	// VerifyFixPlanPullRequest Scan a fix plan pull request's head commit.
+	// (POST /api/assets/{id}/fix-plan/verify)
+	VerifyFixPlanPullRequest(w http.ResponseWriter, r *http.Request, id AssetID)
 	// ClearAssetLink Remove an image's repository link.
 	// (DELETE /api/assets/{id}/link)
 	ClearAssetLink(w http.ResponseWriter, r *http.Request, id AssetID)
@@ -3704,6 +3763,32 @@ func (siw *ServerInterfaceWrapper) OpenFixPlanPullRequest(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.OpenFixPlanPullRequest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// VerifyFixPlanPullRequest operation middleware
+func (siw *ServerInterfaceWrapper) VerifyFixPlanPullRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AssetID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.VerifyFixPlanPullRequest(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5651,6 +5736,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/assets/{id}", wrapper.DeleteAsset)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/assets/{id}/fix-plan", wrapper.GetAssetFixPlan)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/assets/{id}/fix-plan/pull-request", wrapper.OpenFixPlanPullRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/assets/{id}/fix-plan/verify", wrapper.VerifyFixPlanPullRequest)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/assets/{id}/link", wrapper.ClearAssetLink)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/assets/{id}/link", wrapper.SetAssetLink)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/assets/{id}/schedule", wrapper.SetAssetSchedule)
@@ -6593,6 +6679,204 @@ func (response OpenFixPlanPullRequest502ApplicationProblemPlusJSONResponse) Visi
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequestRequestObject struct {
+	Id   AssetID `json:"id"`
+	Body *VerifyFixPlanPullRequestJSONRequestBody
+}
+
+type VerifyFixPlanPullRequestResponseObject interface {
+	VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error
+}
+
+type VerifyFixPlanPullRequest202JSONResponse FixPlanVerification
+
+func (response VerifyFixPlanPullRequest202JSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest400ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyFixPlanPullRequest400ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyFixPlanPullRequest401ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.ContentType != nil {
+		w.Header().Set("Content-Type", fmt.Sprint(*response.Headers.ContentType))
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest403ResponseHeaders struct {
+	ContentType *string
+}
+
+type VerifyFixPlanPullRequest403ApplicationProblemPlusJSONResponse struct {
+	Body    Problem
+	Headers VerifyFixPlanPullRequest403ResponseHeaders
+}
+
+func (response VerifyFixPlanPullRequest403ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.ContentType != nil {
+		w.Header().Set("Content-Type", fmt.Sprint(*response.Headers.ContentType))
+	}
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest404ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyFixPlanPullRequest404ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest409ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyFixPlanPullRequest409ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest421ResponseHeaders struct {
+	ContentType *string
+}
+
+type VerifyFixPlanPullRequest421ApplicationProblemPlusJSONResponse struct {
+	Body    Problem
+	Headers VerifyFixPlanPullRequest421ResponseHeaders
+}
+
+func (response VerifyFixPlanPullRequest421ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.ContentType != nil {
+		w.Header().Set("Content-Type", fmt.Sprint(*response.Headers.ContentType))
+	}
+	w.WriteHeader(421)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest422ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyFixPlanPullRequest422ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest500ResponseHeaders struct {
+	ContentType *string
+}
+
+type VerifyFixPlanPullRequest500ApplicationProblemPlusJSONResponse struct {
+	Body    Problem
+	Headers VerifyFixPlanPullRequest500ResponseHeaders
+}
+
+func (response VerifyFixPlanPullRequest500ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.ContentType != nil {
+		w.Header().Set("Content-Type", fmt.Sprint(*response.Headers.ContentType))
+	}
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest502ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyFixPlanPullRequest502ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyFixPlanPullRequest503ApplicationProblemPlusJSONResponse Problem
+
+func (response VerifyFixPlanPullRequest503ApplicationProblemPlusJSONResponse) VisitVerifyFixPlanPullRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15445,6 +15729,9 @@ type StrictServerInterface interface {
 	// OpenFixPlanPullRequest Open a GitHub pull request for one fix plan step.
 	// (POST /api/assets/{id}/fix-plan/pull-request)
 	OpenFixPlanPullRequest(ctx context.Context, request OpenFixPlanPullRequestRequestObject) (OpenFixPlanPullRequestResponseObject, error)
+	// VerifyFixPlanPullRequest Scan a fix plan pull request's head commit.
+	// (POST /api/assets/{id}/fix-plan/verify)
+	VerifyFixPlanPullRequest(ctx context.Context, request VerifyFixPlanPullRequestRequestObject) (VerifyFixPlanPullRequestResponseObject, error)
 	// ClearAssetLink Remove an image's repository link.
 	// (DELETE /api/assets/{id}/link)
 	ClearAssetLink(ctx context.Context, request ClearAssetLinkRequestObject) (ClearAssetLinkResponseObject, error)
@@ -15850,6 +16137,39 @@ func (sh *strictHandler) OpenFixPlanPullRequest(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(OpenFixPlanPullRequestResponseObject); ok {
 		if err := validResponse.VisitOpenFixPlanPullRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// VerifyFixPlanPullRequest operation middleware
+func (sh *strictHandler) VerifyFixPlanPullRequest(w http.ResponseWriter, r *http.Request, id AssetID) {
+	var request VerifyFixPlanPullRequestRequestObject
+
+	request.Id = id
+
+	var body VerifyFixPlanPullRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.VerifyFixPlanPullRequest(ctx, request.(VerifyFixPlanPullRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "VerifyFixPlanPullRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(VerifyFixPlanPullRequestResponseObject); ok {
+		if err := validResponse.VisitVerifyFixPlanPullRequestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
