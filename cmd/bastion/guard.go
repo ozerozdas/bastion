@@ -323,10 +323,11 @@ func parseGuardShimArgsFor(pm string, args []string) (opts guardShimOptions, for
 				i++
 				continue
 			}
-			if i+1 >= len(args) {
+			rest := args[i+1:]
+			if len(rest) == 0 {
 				return opts, nil, false, fmt.Errorf("guard %s: --allow-stale needs a duration", pm)
 			}
-			opts.staleAfter, err = parseStaleAfter(pm, args[i+1])
+			opts.staleAfter, err = parseStaleAfter(pm, rest[0])
 			if err != nil {
 				return opts, nil, false, err
 			}
@@ -339,10 +340,11 @@ func parseGuardShimArgsFor(pm string, args []string) (opts guardShimOptions, for
 				i++
 				continue
 			}
-			if i+1 >= len(args) {
+			rest := args[i+1:]
+			if len(rest) == 0 {
 				return opts, nil, false, fmt.Errorf("guard %s: --format needs table or json", pm)
 			}
-			if err := setGuardFormat(&opts, pm, args[i+1]); err != nil {
+			if err := setGuardFormat(&opts, pm, rest[0]); err != nil {
 				return opts, nil, false, err
 			}
 			i += 2
