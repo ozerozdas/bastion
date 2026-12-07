@@ -92,9 +92,23 @@ func cutPeerSuffix(version string) string {
 // line lists one or more `name@range` selectors, and the entry's `version`
 // line carries the resolved version. No YAML parser is used because the header
 // list of a classic entry is not YAML.
+//
+// Berry indents nothing that matters here, so a header is recognised by its
+// shape rather than its column. An entry whose version cannot be read is
+// counted: returning false makes the caller treat the lockfile as incomplete
+// instead of quietly dropping that package from the checked set.
 func parseYarnLock(data []byte) (map[string][]string, bool) {
 	pins := make(map[string][]string)
 	var selectors []string
+	pending := false
+	unreadable := 0
+	finishEntry := func() {
+		if pending {
+			unreadable++
+		}
+		selectors = nil
+		pending = false
+	}
 
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -102,10 +116,10 @@ func parseYarnLock(data []byte) (map[string][]string, bool) {
 		if trimmed == "" {
 			continue
 		}
-		if line == trimmed {
-			// A header at column 0: `"a@^1.0.0", "a@^1.1.0":` or
-			// `a@^1.0.0:`.
+		if isYarnSelectorLine(trimmed) {
+			finishEntry()
 			selectors = yarnSelectors(trimmed)
+			pending = len(selectors) > 0
 			continue
 		}
 		if len(selectors) == 0 {
@@ -125,8 +139,34 @@ func parseYarnLock(data []byte) (map[string][]string, bool) {
 		// One entry has one version; the rest of its lines (resolved,
 		// integrity, dependencies) are not headers.
 		selectors = nil
+		pending = false
 	}
-	return pins, true
+	finishEntry()
+	return pins, unreadable == 0
+}
+
+// isYarnSelectorLine reports whether a line is an entry header: one or more
+// selectors, ending in a colon. It is shape-based so an indented header (which
+// Berry tolerates) is still recognised, while an entry's own `version`,
+// `resolved` or `dependencies` key is not mistaken for one.
+func isYarnSelectorLine(trimmed string) bool {
+	if !strings.HasSuffix(trimmed, ":") || !strings.Contains(trimmed, "@") {
+		return false
+	}
+	key := strings.TrimSpace(strings.TrimSuffix(trimmed, ":"))
+	key = strings.Trim(key, `"`)
+	switch key {
+	case "version", "resolved", "dependencies", "peerDependencies",
+		"optionalDependencies", "integrity", "checksum", "resolution",
+		"languageName", "linkType", "conditions", "bin", "os", "cpu":
+		return false
+	}
+	// A selector always carries a version or protocol after its "@". A scoped
+	// dependency key with no value (`"@scope/pkg":`) has no such part.
+	if _, _, hasRange := splitRegistrySelector(key); !hasRange {
+		return false
+	}
+	return true
 }
 
 // yarnSelectors splits an entry header into its selectors, trimming the
