@@ -121,7 +121,7 @@ func TestReadMCPServers(t *testing.T) {
 
 	want := []InventoryEntry{
 		{Kind: KindMCP, Source: paths[0], Name: "@modelcontextprotocol/server-filesystem", Ecosystem: EcosystemNPM},
-		{Kind: KindMCP, Source: paths[0], Name: "local-tool", Unresolved: "unsupported command: /usr/local/bin/mytool"},
+		{Kind: KindMCP, Source: paths[0], Name: "local-tool", Unresolved: "unsupported command: mytool"},
 		{Kind: KindMCP, Source: paths[1], Name: "mcp-pipx", Ecosystem: EcosystemPyPI, Version: "2.0.0"},
 		{Kind: KindMCP, Source: paths[1], Name: "mcp-server-git", Ecosystem: EcosystemPyPI, Version: "1.0.0"},
 		{Kind: KindMCP, Source: paths[2], Name: "scratch-mcp", Ecosystem: EcosystemNPM, Version: "0.1.0"},
@@ -209,6 +209,54 @@ func TestResolveCommand(t *testing.T) {
 			command: "npx",
 			args:    []string{"--package=pkg@2.0.0", "bin"},
 			want:    PkgSpec{Ecosystem: EcosystemNPM, Name: "pkg", Version: "2.0.0"},
+		},
+		{
+			name:    "npx registry value is not the package",
+			command: "npx",
+			args:    []string{"-y", "--registry", "https://registry.example", "pkg"},
+			want:    PkgSpec{Ecosystem: EcosystemNPM, Name: "pkg"},
+		},
+		{
+			name:    "npx inline registry value is not the package",
+			command: "npx",
+			args:    []string{"--registry=https://registry.example", "pkg@1.0.0"},
+			want:    PkgSpec{Ecosystem: EcosystemNPM, Name: "pkg", Version: "1.0.0"},
+		},
+		{
+			name:    "npx unknown option is unresolved rather than guessed",
+			command: "npx",
+			args:    []string{"--token", "sup3r-secret", "pkg"},
+			wantErr: true,
+		},
+		{
+			name:    "npx inline unknown option is unresolved",
+			command: "npx",
+			args:    []string{"--token=sup3r-secret", "pkg"},
+			wantErr: true,
+		},
+		{
+			name:    "npx program arguments after the package are ignored",
+			command: "npx",
+			args:    []string{"-y", "pkg@1.2.3", "--token", "sup3r-secret"},
+			want:    PkgSpec{Ecosystem: EcosystemNPM, Name: "pkg", Version: "1.2.3"},
+		},
+		{
+			name:    "npx option terminator",
+			command: "npx",
+			args:    []string{"--", "pkg@1.0.0"},
+			want:    PkgSpec{Ecosystem: EcosystemNPM, Name: "pkg", Version: "1.0.0"},
+		},
+		{
+			name:    "npx unknown short option is unresolved",
+			command: "npx",
+			args:    []string{"-Z", "pkg"},
+			wantErr: true,
+		},
+		{
+			name:    "uvx unknown option is unresolved",
+			command: "uvx",
+			args:    []string{"--token", "sup3r-secret", "pkg"},
+			wantErr: true,
 		},
 		{
 			name:    "absolute npx still resolves",
@@ -310,6 +358,28 @@ func TestResolveCommand(t *testing.T) {
 				t.Fatalf("spec = %+v, want %+v", spec, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveCommandNeverEchoesArguments(t *testing.T) {
+	const token = "sup3r-secret-token"
+	cases := []struct {
+		command string
+		args    []string
+	}{
+		{command: "npx", args: []string{"--token", token, "pkg"}},
+		{command: "npx", args: []string{"--token=" + token, "pkg"}},
+		{command: "npx", args: []string{"--registry", token, "pkg"}},
+		{command: "uvx", args: []string{"--flag", token, "pkg"}},
+	}
+	for _, tc := range cases {
+		spec, reason := resolveCommand(tc.command, tc.args)
+		if strings.Contains(reason, token) {
+			t.Fatalf("%s echoed an argument value in the reason %q", tc.command, reason)
+		}
+		if strings.Contains(spec.Name, token) || strings.Contains(spec.Version, token) {
+			t.Fatalf("%s resolved an argument value as the package: %+v", tc.command, spec)
+		}
 	}
 }
 

@@ -239,140 +239,269 @@ func ReadMCPServers(paths []string) []InventoryEntry {
 // resolveCommand maps an MCP server's command and args onto the package it
 // runs, exactly as the design note allows: npx and bunx resolve to npm, uvx
 // and `pipx run` to PyPI, with a pinned version when the argument carries one.
-// Anything else is left unresolved rather than guessed; reason is empty when
-// the command resolved.
+// Anything else, including an option this parser does not recognise, is left
+// unresolved rather than guessed; reason is empty when the command resolved.
+//
+// The reason names only the command's basename. Raw arguments are never
+// echoed: they may carry tokens or registry credentials, and the report is
+// printed and copied into bug reports.
 func resolveCommand(command string, args []string) (PkgSpec, string) {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return PkgSpec{}, "no command"
 	}
-	switch filepath.Base(command) {
+	base := filepath.Base(command)
+	switch base {
 	case "npx", "bunx":
 		named, reason := npmSpec(args)
 		if reason != "" {
-			return PkgSpec{}, reason + ": " + command
+			return PkgSpec{}, reason + ": " + base
 		}
 		name, version := splitNpmSpec(named)
 		if name == "" {
-			return PkgSpec{}, "no package argument: " + command
+			return PkgSpec{}, "no package argument: " + base
 		}
 		return PkgSpec{Ecosystem: EcosystemNPM, Name: name, Version: version}, ""
 	case "uvx":
-		named, reason := pythonSpec(args, pythonPackageFlags)
+		named, reason := pythonSpec(args)
 		if reason != "" {
-			return PkgSpec{}, reason + ": " + command
+			return PkgSpec{}, reason + ": " + base
 		}
 		name, version := splitPythonSpec(named)
 		if name == "" {
-			return PkgSpec{}, "no package argument: " + command
+			return PkgSpec{}, "no package argument: " + base
 		}
 		return PkgSpec{Ecosystem: EcosystemPyPI, Name: name, Version: version}, ""
 	case "pipx":
 		if len(args) == 0 || args[0] != "run" {
-			return PkgSpec{}, "pipx is only resolved for `run`: " + command
+			return PkgSpec{}, "pipx is only resolved for `run`: " + base
 		}
-		named, reason := pythonSpec(args[1:], pythonPackageFlags)
+		named, reason := pythonSpec(args[1:])
 		if reason != "" {
-			return PkgSpec{}, reason + ": " + command
+			return PkgSpec{}, reason + ": " + base
 		}
 		name, version := splitPythonSpec(named)
 		if name == "" {
-			return PkgSpec{}, "no package argument: " + command
+			return PkgSpec{}, "no package argument: " + base
 		}
 		return PkgSpec{Ecosystem: EcosystemPyPI, Name: name, Version: version}, ""
 	default:
-		return PkgSpec{}, "unsupported command: " + command
+		return PkgSpec{}, "unsupported command: " + base
 	}
 }
 
-// npmValueFlags are the npx/bunx flags that consume the next argument, so the
-// parser does not mistake a flag's value for the package to run.
-var npmValueFlags = map[string]struct{}{
-	"--package":      {},
-	"-p":             {},
-	"--call":         {},
-	"-c":             {},
-	"--registry":     {},
-	"--cache":        {},
-	"--userconfig":   {},
-	"--node-options": {},
-	"--cwd":          {},
+// executorFlags is one executor's option table: the flags that consume the
+// next argument, the flags that name the package, and the flags that take no
+// value. Anything absent from all three is unknown and makes the command
+// unresolved rather than guessing whether the next argument is its value.
+type executorFlags struct {
+	value       map[string]struct{}
+	packageName map[string]struct{}
+	boolean     map[string]struct{}
 }
 
-// npmPackageFlags name the package npx/bunx installs, even when the positional
-// argument is a binary from it.
-var npmPackageFlags = map[string]struct{}{
-	"--package": {},
-	"-p":        {},
+// npmExecutorFlags describes npx and bunx.
+var npmExecutorFlags = executorFlags{
+	value: map[string]struct{}{
+		"--package":      {},
+		"-p":             {},
+		"--call":         {},
+		"-c":             {},
+		"--registry":     {},
+		"--cache":        {},
+		"--userconfig":   {},
+		"--node-options": {},
+		"--cwd":          {},
+		"--shell":        {},
+		"--workspace":    {},
+		"-w":             {},
+	},
+	packageName: map[string]struct{}{
+		"--package": {},
+		"-p":        {},
+	},
+	boolean: map[string]struct{}{
+		"-y":                       {},
+		"--yes":                    {},
+		"--no":                     {},
+		"--quiet":                  {},
+		"-q":                       {},
+		"--no-install":             {},
+		"--ignore-existing":        {},
+		"--prefer-offline":         {},
+		"--prefer-online":          {},
+		"--offline":                {},
+		"--foreground-scripts":     {},
+		"--no-cache":               {},
+		"--no-clean":               {},
+		"--no-update":              {},
+		"--no-audit":               {},
+		"--no-fund":                {},
+		"--no-shell":               {},
+		"--include-workspace-root": {},
+		"--bun":                    {},
+		"--silent":                 {},
+		"--verbose":                {},
+		"--no-progress":            {},
+		"--version":                {},
+		"-v":                       {},
+		"--help":                   {},
+		"-h":                       {},
+	},
 }
 
-// pythonValueFlags are the uvx/pipx flags that consume the next argument.
-var pythonValueFlags = map[string]struct{}{
-	"--from":            {},
-	"--spec":            {},
-	"--python":          {},
-	"-p":                {},
-	"--with":            {},
-	"--index":           {},
-	"--index-url":       {},
-	"--extra-index-url": {},
-	"--find-links":      {},
-	"--python-platform": {},
-	"--python-version":  {},
-	"--pip-args":        {},
-}
-
-// pythonPackageFlags name the package uvx/pipx installs.
-var pythonPackageFlags = map[string]struct{}{
-	"--from": {},
-	"--spec": {},
+// pythonExecutorFlags describes uvx and `pipx run`. The union is deliberate:
+// the two accept overlapping option sets, and an option either accepts is
+// known here. An option neither accepts stays unresolved.
+var pythonExecutorFlags = executorFlags{
+	value: map[string]struct{}{
+		"--from":                {},
+		"--spec":                {},
+		"--python":              {},
+		"-p":                    {},
+		"--with":                {},
+		"--index":               {},
+		"--index-url":           {},
+		"--extra-index-url":     {},
+		"--find-links":          {},
+		"--python-platform":     {},
+		"--python-version":      {},
+		"--pip-args":            {},
+		"--directory":           {},
+		"--project":             {},
+		"--config-file":         {},
+		"--python-preference":   {},
+		"--color":               {},
+		"--cache-dir":           {},
+		"--index-strategy":      {},
+		"--keyring-provider":    {},
+		"--resolution":          {},
+		"--prerelease":          {},
+		"--exclude-newer":       {},
+		"--link-mode":           {},
+		"--allow-insecure-host": {},
+		"--env-file":            {},
+		"--preinstall":          {},
+		"--venv":                {},
+		"--backend":             {},
+		"--no-binary":           {},
+		"--only-binary":         {},
+		"--upgrade-strategy":    {},
+	},
+	packageName: map[string]struct{}{
+		"--from": {},
+		"--spec": {},
+	},
+	boolean: map[string]struct{}{
+		"--quiet":                {},
+		"-q":                     {},
+		"--verbose":              {},
+		"-v":                     {},
+		"--isolated":             {},
+		"--no-cache":             {},
+		"--refresh":              {},
+		"--offline":              {},
+		"--no-python-downloads":  {},
+		"--no-project":           {},
+		"--no-progress":          {},
+		"--native-tls":           {},
+		"--no-build":             {},
+		"--no-build-isolation":   {},
+		"--reinstall":            {},
+		"--no-env-file":          {},
+		"--no-config":            {},
+		"--version":              {},
+		"-V":                     {},
+		"--help":                 {},
+		"-h":                     {},
+		"--editable":             {},
+		"-e":                     {},
+		"--system-site-packages": {},
+		"--force":                {},
+		"--include-deps":         {},
+		"--compile":              {},
+	},
 }
 
 // executorArgs is one parsed executor command line.
 type executorArgs struct {
 	// packages holds the values of the package-naming flags, in order.
 	packages []string
-	// positional holds the non-flag arguments, in order.
+	// positional holds the package positional, when there is one.
 	positional []string
 }
 
 // parseExecutorArgs walks an executor command line, collecting the
-// package-naming flag values and the positional arguments while skipping the
-// values of flags that take one.
-func parseExecutorArgs(args []string, valueFlags, packageFlags map[string]struct{}) executorArgs {
+// package-naming flag values and the first positional argument while skipping
+// the values of flags that take one. It stops at the first positional: the
+// rest of the line belongs to the executed binary, and reading it as a
+// package would turn a program argument (a token, a URL) into the name shown
+// in the report. Unknown options make the whole line unresolved.
+func parseExecutorArgs(args []string, flags executorFlags) (executorArgs, string) {
 	var out executorArgs
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			if len(out.packages) == 0 && len(out.positional) == 0 && i+1 < len(args) {
+				out.positional = append(out.positional, args[i+1])
+			}
+			return out, ""
+		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			out.positional = append(out.positional, arg)
-			continue
+			return out, ""
 		}
 		if flag, value, inline := strings.Cut(arg, "="); inline {
-			if _, isPackage := packageFlags[flag]; isPackage {
+			if _, ok := flags.packageName[flag]; ok {
 				out.packages = append(out.packages, value)
+				continue
+			}
+			if _, ok := flags.value[flag]; ok {
+				continue
+			}
+			// An unknown inline option could be either kind; do not guess.
+			return executorArgs{}, "unknown option"
+		}
+		if _, ok := flags.packageName[arg]; ok {
+			if i+1 >= len(args) {
+				return executorArgs{}, "no package argument"
+			}
+			out.packages = append(out.packages, args[i+1])
+			i++
+			continue
+		}
+		if _, ok := flags.value[arg]; ok {
+			if i+1 < len(args) {
+				i++
 			}
 			continue
 		}
-		if _, takesValue := valueFlags[arg]; takesValue && i+1 < len(args) {
-			if _, isPackage := packageFlags[arg]; isPackage {
-				out.packages = append(out.packages, args[i+1])
-			}
-			i++
+		if _, ok := flags.boolean[arg]; ok {
+			continue
 		}
+		return executorArgs{}, "unknown option"
 	}
-	return out
+	return out, ""
 }
 
 // npmSpec returns the package spec an npx/bunx command runs. An explicit
 // --package wins, because the positional argument is then one of its binaries.
 func npmSpec(args []string) (string, string) {
-	return singleSpec(parseExecutorArgs(args, npmValueFlags, npmPackageFlags))
+	parsed, reason := parseExecutorArgs(args, npmExecutorFlags)
+	if reason != "" {
+		return "", reason
+	}
+	return singleSpec(parsed)
 }
 
 // pythonSpec returns the package spec a uvx/pipx command runs, preferring an
 // explicit --from/--spec for the same reason.
-func pythonSpec(args []string, packageFlags map[string]struct{}) (string, string) {
-	return singleSpec(parseExecutorArgs(args, pythonValueFlags, packageFlags))
+func pythonSpec(args []string) (string, string) {
+	parsed, reason := parseExecutorArgs(args, pythonExecutorFlags)
+	if reason != "" {
+		return "", reason
+	}
+	return singleSpec(parsed)
 }
 
 // singleSpec picks the one package a command names. Several package flags, or

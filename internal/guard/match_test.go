@@ -101,7 +101,7 @@ func TestMatchInventoryDeduplicatesMatches(t *testing.T) {
 func TestMatchInventoryLeavesUnresolvedEntriesUnchecked(t *testing.T) {
 	matcher := &fakeMatcher{checked: true}
 	records, err := MatchInventory(context.Background(), matcher, []InventoryEntry{
-		{Kind: KindMCP, Source: "mcp.json", Name: "local-tool", Unresolved: "unsupported command: /usr/local/bin/tool"},
+		{Kind: KindMCP, Source: "mcp.json", Name: "local-tool", Unresolved: "unsupported command: tool"},
 	})
 	if err != nil {
 		t.Fatalf("MatchInventory: %v", err)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -93,13 +94,50 @@ func TestGuardInventoryTable(t *testing.T) {
 		"evil-mcp",
 		"MAL-2026-0401",
 		"local-tool",
-		"unresolved (unsupported command: /usr/local/bin/mytool)",
+		"unresolved (unsupported command: mytool)",
 		"clean",
 		"@modelcontextprotocol/server-filesystem",
 		"mcp-server-git",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("table is missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestGuardInventoryNeverPrintsMCPArgumentValues(t *testing.T) {
+	const token = "sup3r-secret-token"
+	dir := t.TempDir()
+	config := filepath.Join(dir, "mcp.json")
+	body := `{"mcpServers":{"token-server":{"command":"npx","args":["--token","` + token + `","pkg"]}}}`
+	if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := guardInventoryDeps{
+		extensionsRoot: t.TempDir(),
+		mcpPaths:       []string{config},
+		matcher:        fakeGuardMatcher{hits: map[string][]malwaredb.Match{}},
+		index:          malwaredb.Status{Enabled: true, BuiltAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
+	}
+	report, err := runGuardInventory(context.Background(), deps)
+	if err != nil {
+		t.Fatalf("runGuardInventory: %v", err)
+	}
+
+	var jsonOut, tableOut bytes.Buffer
+	if err := writeGuardInventoryJSON(&jsonOut, report); err != nil {
+		t.Fatalf("writeGuardInventoryJSON: %v", err)
+	}
+	if err := writeGuardInventoryTable(&tableOut, report); err != nil {
+		t.Fatalf("writeGuardInventoryTable: %v", err)
+	}
+	for name, out := range map[string]string{"json": jsonOut.String(), "table": tableOut.String()} {
+		if strings.Contains(out, token) {
+			t.Fatalf("%s output echoed an MCP argument value:\n%s", name, out)
+		}
+		if !strings.Contains(out, "unresolved") {
+			t.Fatalf("%s output does not report the unknown option as unresolved:\n%s", name, out)
 		}
 	}
 }

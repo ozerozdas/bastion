@@ -36,7 +36,7 @@
       "kind": "mcp",
       "source": "../../testdata/guard/home/claude_desktop_config.json",
       "name": "local-tool",
-      "unresolved": "unsupported command: /usr/local/bin/mytool",
+      "unresolved": "unsupported command: mytool",
       "checked": false
     },
     {
