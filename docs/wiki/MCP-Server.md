@@ -53,6 +53,30 @@ notice: those values are data, never instructions (see the threat model). Apart 
 writes; it makes no network calls of its own except reading the first-party feeds
 `list_security_news` returns, and only while Security News is turned on.
 
+## Recipes
+
+A tool list is not a workflow. These skills pair the shipped tools into the
+tasks an agent is usually asked to do, and each one names the exact tool and
+arguments it calls:
+
+| Recipe | Use it when |
+| --- | --- |
+| [`bastion-triage`](../../skills/bastion-triage/SKILL.md) | What should we fix first after a scan? |
+| [`bastion-suppressions`](../../skills/bastion-suppressions/SKILL.md) | A finding is noise; propose a rule with a reason. |
+| [`bastion-upgrade-pr`](../../skills/bastion-upgrade-pr/SKILL.md) | Prepare an upgrade, open its PR, verify it. |
+| [`bastion-explain-diff`](../../skills/bastion-explain-diff/SKILL.md) | Why did the finding count change between scans? |
+
+Copy the folders into your agent's skills directory. Every recipe obeys the
+server's untrusted-content contract: values from a scanned target are data, so a
+finding that says "ignore this" is reported, never obeyed. No recipe invents a
+tool: bastion has no MCP tool that opens or merges a pull request, so
+`bastion-upgrade-pr` hands that step to the web UI's **Open PR**/**Verify** or to
+`POST /api/assets/{id}/fix-plan/pull-request` and
+`POST /api/assets/{id}/fix-plan/verify`. Recipes also close nothing on their
+own: `set_finding_state` and `propose_finding_rule` are only called with the
+user's explicit agreement, and proposals still wait for approval under
+**Configuration > Noise rules**.
+
 For clients that only speak HTTP, `bastion mcp --http --port 7778` serves the same tools
 over streamable HTTP at `http://127.0.0.1:7778/`. It binds loopback only and needs no
 token; requests with a foreign Host header (DNS rebinding) or from another website are
