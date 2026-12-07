@@ -53,17 +53,6 @@ var globalInstallFlags = map[string]struct{}{
 	"-g":       {},
 }
 
-// npmManager is the M1 resolver's command set, mirrored here so the shared
-// command walker covers npm unchanged.
-var npmManager = manager{
-	name:              "npm",
-	install:           npmInstallCommands,
-	valueFlags:        npmValueFlags,
-	packageValueFlags: npmPackageValueFlags,
-	boolFlags:         npmBoolFlags,
-	dirFlags:          map[string]struct{}{"--prefix": {}, "-C": {}},
-}
-
 // pnpmManager is pnpm 10 (pnpm add/install/update, pnpm dlx, pnpm exec).
 var pnpmManager = manager{
 	name: "pnpm",
@@ -270,10 +259,10 @@ func resolveManaged(m manager, dir string, args []string) Resolution {
 		return Resolution{}
 	}
 	if m.globalCommand && command == "global" {
-		return resolveGlobalCommand(m, dir, rest, ambiguous)
+		return resolveGlobalCommand(m, dir, rest)
 	}
 	if _, fetch := m.fetch[command]; fetch {
-		return resolveManagedFetch(m, command, rest)
+		return resolveManagedFetch(command, rest)
 	}
 	if _, installs := m.install[command]; !installs {
 		// A command that neither installs nor fetches (`run`, `test`,
@@ -310,7 +299,7 @@ func resolveManaged(m manager, dir string, args []string) Resolution {
 // resolveGlobalCommand resolves `yarn global <command>`. Only add and the
 // upgrade commands install; the rest is a known non-install. An unknown
 // subcommand is incomplete, because it may fetch packages.
-func resolveGlobalCommand(m manager, dir string, rest []string, ambiguous bool) Resolution {
+func resolveGlobalCommand(m manager, dir string, rest []string) Resolution {
 	if len(rest) == 0 {
 		return Resolution{}
 	}
@@ -410,7 +399,7 @@ func managerCommand(m manager, args []string) (command string, rest []string, gl
 // resolveManagedFetch resolves a fetch-and-run subcommand (pnpm dlx/exec, yarn
 // dlx, bun x) through the same executor resolver npx and bunx use, so a
 // package the guard checks here is the one the inventory resolves elsewhere.
-func resolveManagedFetch(m manager, command string, rest []string) Resolution {
+func resolveManagedFetch(command string, rest []string) Resolution {
 	named, reason := npmSpec(rest)
 	if reason != "" {
 		return Resolution{

@@ -3,6 +3,7 @@ package guard
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,7 +207,7 @@ func TestRunEachManagerBlocksAndProceeds(t *testing.T) {
 				Dir:     dir,
 				Options: Options{Now: now},
 			}, &bytes.Buffer{}, FormatTable)
-			if err != ErrBlocked {
+			if !errors.Is(err, ErrBlocked) {
 				t.Fatalf("Run error = %v, want ErrBlocked", err)
 			}
 			if !result.Verdict.Blocked || len(blocked.calls) != 0 {
@@ -255,7 +256,7 @@ func TestRunPMIncompleteBlocksUnderStrict(t *testing.T) {
 		Dir:     t.TempDir(),
 		Options: Options{Now: now, Strict: true},
 	}, &bytes.Buffer{}, FormatTable)
-	if err != ErrBlocked {
+	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("Run error = %v, want ErrBlocked", err)
 	}
 	if len(execer.calls) != 0 {

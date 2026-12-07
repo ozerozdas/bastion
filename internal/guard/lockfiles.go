@@ -286,7 +286,7 @@ func stripJSONCComments(data []byte) []byte {
 			}
 			if i+1 < len(data) && data[i+1] == '*' {
 				i += 2
-				for i+1 < len(data) && !(data[i] == '*' && data[i+1] == '/') {
+				for i+1 < len(data) && (data[i] != '*' || data[i+1] != '/') {
 					i++
 				}
 				i++ // move onto the closing '/', the loop moves past it

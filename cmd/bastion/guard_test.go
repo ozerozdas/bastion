@@ -713,7 +713,7 @@ func TestGuardRunsEachPackageManager(t *testing.T) {
 // fetch and run anything, so --strict must block it and never run pnpm.
 func TestGuardStrictBlocksIncompleteViaCLI(t *testing.T) {
 	execer := &fakeGuardExecer{}
-	opts := &rootOptions{guardPMDeps: func(o *rootOptions, pm string, _ guardShimOptions) (guardNPMDeps, error) {
+	opts := &rootOptions{guardPMDeps: func(_ *rootOptions, pm string, _ guardShimOptions) (guardNPMDeps, error) {
 		if pm != "pnpm" {
 			t.Errorf("deps requested for %q, want pnpm", pm)
 		}
