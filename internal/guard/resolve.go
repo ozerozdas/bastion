@@ -667,12 +667,18 @@ func projectResolution(command string, manifest projectManifest, pins map[string
 		}
 	}
 	// A dependency the lockfile does not pin still installs from
-	// package.json, so keep it rather than dropping it from the check.
+	// package.json, so keep it rather than dropping it from the check. An
+	// alias or patch descriptor names a different registry package than the
+	// manifest key, and that package is the one that installs.
 	for _, dep := range manifestDependencies(manifest) {
-		if len(pins[strings.ToLower(dep.name)]) > 0 {
+		name, version := dep.name, exactNPMVersion(dep.spec)
+		if innerName, innerVersion, ok := registryDescriptor(dep.name + "@" + dep.spec); ok {
+			name, version = innerName, exactNPMVersion(innerVersion)
+		}
+		if len(pins[strings.ToLower(name)]) > 0 {
 			continue
 		}
-		add(dep.name, exactNPMVersion(dep.spec))
+		add(name, version)
 	}
 
 	sortSpecs(res.Specs)

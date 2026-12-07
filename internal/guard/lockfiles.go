@@ -40,7 +40,8 @@ func parsePNPMLock(data []byte) (map[string][]string, bool) {
 
 // pnpmLockKey extracts the package and exact version a pnpm packages key
 // names. The version drops pnpm's peer suffix, which is not part of the
-// published version.
+// published version. An aliased or patched key is unwrapped to the registry
+// package it actually installs.
 func pnpmLockKey(key string) (name, version string) {
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -62,7 +63,7 @@ func pnpmLockKey(key string) (name, version string) {
 			key = key[:i]
 		}
 		var ok bool
-		name, version, ok = splitNpmAt(key)
+		name, version, ok = registryDescriptor(key)
 		if !ok {
 			return "", ""
 		}
@@ -164,34 +165,96 @@ func yarnVersion(line string) (string, bool) {
 	return exact, true
 }
 
+// registryName returns the registry package a dependency descriptor installs.
+// It is the one place the lockfile parsers and the manifest understand aliases
+// and patches: `npm:<name>@<range>` and `patch:<name>@npm%3A<range>#<file>` both
+// name the registry package inside the wrapper, and the name is lower-cased.
+// Any other protocol (workspace, file, link, git, a URL) yields ok=false
+// because it does not install a registry package.
+func registryName(descriptor string) (string, bool) {
+	name, _, ok := registryDescriptor(descriptor)
+	return name, ok
+}
+
+// registryDescriptor unwraps a descriptor to the registry package and version
+// range it installs. descriptor is a `name@range` selector, a bare protocol
+// descriptor (`npm:name@range`, `patch:name@npm%3Arange#file`), or a bare name.
+func registryDescriptor(descriptor string) (name, version string, ok bool) {
+	descriptor = strings.TrimSpace(strings.Trim(descriptor, `"`))
+	if descriptor == "" {
+		return "", "", false
+	}
+	if rest, isPatch := strings.CutPrefix(descriptor, "patch:"); isPatch {
+		// The patch path follows "#"; the target before it is the package.
+		if i := strings.IndexByte(rest, '#'); i >= 0 {
+			rest = rest[:i]
+		}
+		rest = strings.ReplaceAll(rest, "%3A", ":")
+		rest = strings.ReplaceAll(rest, "%3a", ":")
+		return registryDescriptor(rest)
+	}
+	if rest, isNPM := strings.CutPrefix(descriptor, "npm:"); isNPM {
+		return registryDescriptor(rest)
+	}
+
+	name, spec, hasSpec := splitRegistrySelector(descriptor)
+	if !hasSpec {
+		if reason := invalidNPMName(name); reason != "" {
+			return "", "", false
+		}
+		return strings.ToLower(name), "", true
+	}
+	if prefix, rest, isProtocol := strings.Cut(spec, ":"); isProtocol {
+		switch prefix {
+		case "npm":
+			// `name@npm:<range>` keeps the name; `name@npm:<other>@<range>`
+			// is an alias whose target names the package instead.
+			if _, _, targetHasRange := splitRegistrySelector(rest); targetHasRange {
+				return registryDescriptor(rest)
+			}
+			if reason := invalidNPMName(name); reason != "" {
+				return "", "", false
+			}
+			return strings.ToLower(name), rest, true
+		case "patch":
+			return registryDescriptor(spec)
+		default:
+			return "", "", false
+		}
+	}
+	if reason := invalidNPMName(name); reason != "" {
+		return "", "", false
+	}
+	return strings.ToLower(name), spec, true
+}
+
+// splitRegistrySelector splits a selector at the "@" that begins its version,
+// keeping a leading scope. Unlike splitNpmAt it does not take the last "@",
+// because an alias target (`alias@npm:real@1.0.0`) has one of its own.
+func splitRegistrySelector(selector string) (name, spec string, ok bool) {
+	start := 0
+	if strings.HasPrefix(selector, "@") {
+		slash := strings.IndexByte(selector, '/')
+		if slash < 0 {
+			return selector, "", false
+		}
+		start = slash + 1
+	}
+	at := strings.IndexByte(selector[start:], '@')
+	if at < 0 {
+		return selector, "", false
+	}
+	at += start
+	return selector[:at], selector[at+1:], true
+}
+
 // yarnSelectorName returns the package a selector names. A protocol selector
 // (`workspace:`, `patch:`, `file:`, `https:`) does not name a registry package
 // and yields empty; an alias (`alias@npm:real-name@1.0.0`) names the real
 // package, which is what installs.
 func yarnSelectorName(selector string) string {
-	selector = strings.TrimSpace(strings.Trim(selector, `"`))
-	if selector == "" {
-		return ""
-	}
-	name, version, ok := splitNpmAt(selector)
-	if !ok {
-		// A workspace selector without a version names a local package.
-		return ""
-	}
-	if strings.Contains(version, ":") {
-		prefix, rest, _ := strings.Cut(version, ":")
-		switch prefix {
-		case "npm":
-			if innerName, _, ok := splitNpmAt(rest); ok {
-				return strings.ToLower(innerName)
-			}
-		case "workspace", "patch", "file", "link", "portal",
-			"git", "git+https", "git+ssh", "github", "gitlab", "bitbucket", "gist",
-			"https", "http", "ssh":
-			return ""
-		}
-	}
-	return strings.ToLower(name)
+	name, _ := registryName(selector)
+	return name
 }
 
 // bunLock is the text bun lockfile (bun.lock, Bun 1.2+). Its packages map
@@ -225,11 +288,8 @@ func collectBunPins(pins map[string][]string, lock bunLock) {
 		if err := json.Unmarshal(entry[0], &resolved); err != nil {
 			continue
 		}
-		name, version, ok := splitNpmAt(resolved)
-		if !ok || name == "" {
-			continue
-		}
-		if strings.Contains(version, ":") {
+		name, version, ok := registryDescriptor(resolved)
+		if !ok {
 			// A workspace, git or tarball entry is not a registry pin.
 			continue
 		}
@@ -237,8 +297,7 @@ func collectBunPins(pins map[string][]string, lock bunLock) {
 		if exact == "" {
 			continue
 		}
-		lower := strings.ToLower(name)
-		pins[lower] = appendUniqueVersion(pins[lower], exact)
+		pins[name] = appendUniqueVersion(pins[name], exact)
 	}
 	for _, workspace := range lock.Workspaces {
 		collectBunPins(pins, workspace)
