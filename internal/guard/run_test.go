@@ -65,6 +65,35 @@ func TestRunBlocksMatchAndNeverExecs(t *testing.T) {
 	}
 }
 
+func TestRunBlocksBunOfflineFetch(t *testing.T) {
+	// `bun --offline x evil` is a fetch: --offline is bun's own flag, so the
+	// command must resolve instead of being reported as an unknown option.
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	matcher := &fakeMatcher{
+		hits:    map[string][]malwaredb.Match{"npm|evil|1.0.0": {{ID: "MAL-2026-0001"}}},
+		checked: true,
+	}
+	execer := &fakeExecer{}
+	var out bytes.Buffer
+
+	result, err := Run(context.Background(), Deps{Matcher: matcher, Index: recentIndex(now), Execer: execer}, Request{
+		PM:      "bun",
+		Args:    []string{"--offline", "x", "evil@1.0.0"},
+		Dir:     t.TempDir(),
+		Options: Options{Now: now},
+	}, &out, FormatTable)
+
+	if !errors.Is(err, ErrBlocked) {
+		t.Fatalf("Run error = %v, want ErrBlocked", err)
+	}
+	if !result.Verdict.Blocked {
+		t.Fatal("Verdict.Blocked = false, want true")
+	}
+	if len(execer.calls) != 0 {
+		t.Fatalf("execer calls = %+v, want none for a blocked fetch", execer.calls)
+	}
+}
+
 func TestRunBlocksUnpinnedRequest(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	matcher := &fakeMatcher{

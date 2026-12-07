@@ -352,6 +352,47 @@ func TestParseGuardShimArgs(t *testing.T) {
 	}
 }
 
+// TestGuardOfflineIsForwardedToNpmOnly: the guard's own --offline stays in
+// npm's argv, as M1 did, but is not injected into the other managers' command
+// lines: they must resolve on what the user typed. After the command the flag
+// belongs to the manager and is forwarded for every one of them.
+func TestGuardOfflineIsForwardedToNpmOnly(t *testing.T) {
+	tests := []struct {
+		pm   string
+		args []string
+		want []string
+	}{
+		{"npm", []string{"--offline", "install", "left-pad"}, []string{"--offline", "install", "left-pad"}},
+		{"pnpm", []string{"--offline", "install", "left-pad"}, []string{"install", "left-pad"}},
+		{"yarn", []string{"--offline", "install", "left-pad"}, []string{"install", "left-pad"}},
+		{"bun", []string{"--offline", "x", "evil"}, []string{"x", "evil"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.pm, func(t *testing.T) {
+			opts, forwarded, help, err := parseGuardShimArgsFor(tc.pm, tc.args)
+			if err != nil {
+				t.Fatalf("parseGuardShimArgsFor: %v", err)
+			}
+			if help {
+				t.Fatal("help = true, want false")
+			}
+			if !opts.offline {
+				t.Fatal("offline = false, want the guard flag honoured")
+			}
+			if strings.Join(forwarded, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Fatalf("forwarded = %v, want %v", forwarded, tc.want)
+			}
+		})
+	}
+
+	// A manager's own --offline after the command is forwarded untouched.
+	if _, forwarded, _, err := parseGuardShimArgsFor("bun", []string{"install", "--offline"}); err != nil {
+		t.Fatalf("parseGuardShimArgsFor: %v", err)
+	} else if strings.Join(forwarded, "\x00") != "install\x00--offline" {
+		t.Fatalf("forwarded = %v, want bun's own --offline kept", forwarded)
+	}
+}
+
 func TestParseGuardShimArgsRejectsBadValues(t *testing.T) {
 	for _, args := range [][]string{
 		{"--allow-stale", "soon", "install"},

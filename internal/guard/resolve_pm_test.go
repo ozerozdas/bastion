@@ -70,6 +70,20 @@ func TestResolveManagedArguments(t *testing.T) {
 			wantSource: "",
 		},
 		{
+			name:       "pnpm recursive add names a package",
+			pm:         "pnpm",
+			args:       []string{"recursive", "add", "evil@1.0.0"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "evil", Version: "1.0.0"}},
+			wantSource: "arguments",
+		},
+		{
+			name:       "pnpm create is create-<name>",
+			pm:         "pnpm",
+			args:       []string{"create", "vite@5.0.0"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "create-vite", Version: "5.0.0"}},
+			wantSource: "arguments",
+		},
+		{
 			name:       "pnpm run proceeds",
 			pm:         "pnpm",
 			args:       []string{"run", "build"},
@@ -121,6 +135,34 @@ func TestResolveManagedArguments(t *testing.T) {
 			wantSource: "arguments",
 		},
 		{
+			name:       "yarn workspace add names a package",
+			pm:         "yarn",
+			args:       []string{"workspace", "app", "add", "evil@1.0.0"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "evil", Version: "1.0.0"}},
+			wantSource: "arguments",
+		},
+		{
+			name:       "yarn workspaces foreach add names a package",
+			pm:         "yarn",
+			args:       []string{"workspaces", "foreach", "--all", "add", "evil@1.0.0"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "evil", Version: "1.0.0"}},
+			wantSource: "arguments",
+		},
+		{
+			name:       "yarn create scoped initializer",
+			pm:         "yarn",
+			args:       []string{"create", "@acme/tool"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "@acme/create-tool"}},
+			wantSource: "arguments",
+		},
+		{
+			name:       "yarn create bare scoped initializer",
+			pm:         "yarn",
+			args:       []string{"create", "@acme"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "@acme/create"}},
+			wantSource: "arguments",
+		},
+		{
 			name:       "yarn global remove proceeds",
 			pm:         "yarn",
 			args:       []string{"global", "remove", "left-pad"},
@@ -146,6 +188,13 @@ func TestResolveManagedArguments(t *testing.T) {
 			pm:         "bun",
 			args:       []string{"add", "left-pad@1.0.0"},
 			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "left-pad", Version: "1.0.0"}},
+			wantSource: "arguments",
+		},
+		{
+			name:       "bun offline fetch",
+			pm:         "bun",
+			args:       []string{"--offline", "x", "evil@1.0.0"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "evil", Version: "1.0.0"}},
 			wantSource: "arguments",
 		},
 		{
@@ -175,6 +224,19 @@ func TestResolveManagedArguments(t *testing.T) {
 			args:       []string{"x", "left-pad@1.0.0"},
 			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "left-pad", Version: "1.0.0"}},
 			wantSource: "arguments",
+		},
+		{
+			name:       "bun create names create-<name>",
+			pm:         "bun",
+			args:       []string{"create", "vite"},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "create-vite"}},
+			wantSource: "arguments",
+		},
+		{
+			name:       "bun init scaffolds locally",
+			pm:         "bun",
+			args:       []string{"init", "-y"},
+			wantSource: "",
 		},
 		{
 			name:       "bun --version is not an install",
@@ -222,6 +284,53 @@ func TestResolveManagedArguments(t *testing.T) {
 	}
 }
 
+// TestResolveManagedUnknownSubcommandIsIncomplete closes the bypass where an
+// unrecognized subcommand was forwarded unchecked. `pnpm create` and its
+// relatives fetch a package, so an unknown subcommand may too; only the explicit
+// non-install allowlist proceeds.
+func TestResolveManagedUnknownSubcommandIsIncomplete(t *testing.T) {
+	incomplete := []struct {
+		pm   string
+		args []string
+	}{
+		{"pnpm", []string{"frobnicate"}},
+		{"yarn", []string{"frobnicate"}},
+		{"bun", []string{"frobnicate"}},
+		{"yarn", []string{"workspace"}},
+		{"yarn", []string{"workspace", "app"}},
+		{"yarn", []string{"workspaces"}},
+		{"yarn", []string{"workspaces", "foreach"}},
+		{"yarn", []string{"workspaces", "foreach", "--mystery", "run", "build"}},
+		{"yarn", []string{"workspaces", "frobnicate"}},
+		{"pnpm", []string{"create", "./template"}},
+		{"pnpm", []string{"create", "--mystery", "vite"}},
+	}
+	for _, tc := range incomplete {
+		got := Resolve(tc.pm, t.TempDir(), tc.args)
+		if !got.Incomplete || len(got.Unresolved) == 0 || len(got.Specs) != 0 {
+			t.Fatalf("Resolve(%s, %v) = %+v, want an incomplete resolution", tc.pm, tc.args, got)
+		}
+	}
+
+	proceed := []struct {
+		pm   string
+		args []string
+	}{
+		{"pnpm", []string{"run", "build"}},
+		{"pnpm", []string{"test"}},
+		{"yarn", []string{"workspace", "app", "run", "build"}},
+		{"yarn", []string{"workspaces", "foreach", "-p", "run", "build"}},
+		{"yarn", []string{"workspaces", "info"}},
+		{"bun", []string{"init", "-y"}},
+	}
+	for _, tc := range proceed {
+		got := Resolve(tc.pm, t.TempDir(), tc.args)
+		if got.Incomplete || len(got.Specs) != 0 || len(got.Unresolved) != 0 {
+			t.Fatalf("Resolve(%s, %v) = %+v, want nothing to check", tc.pm, tc.args, got)
+		}
+	}
+}
+
 // TestResolvePMFromProject reads each fixture lockfile for the full transitive
 // set, plus the manifest dependency the lockfile does not pin.
 func TestResolvePMFromProject(t *testing.T) {
@@ -237,6 +346,8 @@ func TestResolvePMFromProject(t *testing.T) {
 			dir: "../../testdata/guard/pnpm/lock",
 			args: [][]string{
 				{"install"}, {"i"}, {"add"}, {"update"}, {"up"}, {"upgrade"},
+				{"-r", "install"}, {"--recursive", "install"},
+				{"recursive", "install"}, {"m", "install"}, {"multi", "install"},
 			},
 			want: []PkgSpec{
 				{Ecosystem: EcosystemNPM, Name: "@scope/nested", Version: "4.5.6"},
@@ -268,6 +379,7 @@ func TestResolvePMFromProject(t *testing.T) {
 			dir: "../../testdata/guard/bun/lock",
 			args: [][]string{
 				{"install"}, {"i"}, {"add"}, {"update"},
+				{"ci"}, {"install", "--offline"}, {"install", "--filter", "app"},
 			},
 			want: []PkgSpec{
 				{Ecosystem: EcosystemNPM, Name: "@scope/nested", Version: "4.5.6"},

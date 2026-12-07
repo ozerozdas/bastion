@@ -24,6 +24,17 @@ type manager struct {
 	// nonInstallGlobal are the subcommands of `yarn global` that never
 	// install; the rest is reported as incomplete.
 	nonInstallGlobal map[string]struct{}
+	// nonInstall are the subcommands known to neither install nor fetch a
+	// package. Any other subcommand is reported as incomplete, because an
+	// unknown one may fetch and run a package the guard never sees.
+	nonInstall map[string]struct{}
+	// prefixCommands run another command in every workspace (pnpm
+	// recursive/m/multi). The nested command is resolved as the manager's
+	// own, so a named package is still checked.
+	prefixCommands map[string]struct{}
+	// projectOnly are the subcommands that take no package arguments and
+	// always install the project (bun ci, like npm ci).
+	projectOnly map[string]struct{}
 	// globalCommand reports whether install commands nest under `global`
 	// (yarn global add).
 	globalCommand bool
@@ -53,6 +64,18 @@ var globalInstallFlags = map[string]struct{}{
 	"-g":       {},
 }
 
+// managedNonInstall are the package-manager subcommands known to neither
+// install nor fetch a package. The list is deliberately explicit: a subcommand
+// missing from it is reported as incomplete rather than forwarded unchecked,
+// because `pnpm create`, `yarn create` and their like fetch and run a package.
+// `create` and `init <pkg>` are handled before this table, as fetches.
+var managedNonInstall = map[string]struct{}{
+	"run": {}, "test": {}, "t": {}, "build": {}, "lint": {}, "start": {},
+	"why": {}, "list": {}, "ls": {}, "info": {}, "outdated": {}, "audit": {},
+	"config": {}, "help": {}, "remove": {}, "rm": {}, "unlink": {},
+	"cache": {}, "pack": {}, "publish": {}, "bin": {}, "dir": {},
+}
+
 // pnpmManager is pnpm 10 (pnpm add/install/update, pnpm dlx, pnpm exec).
 var pnpmManager = manager{
 	name: "pnpm",
@@ -68,6 +91,13 @@ var pnpmManager = manager{
 		"dlx":  {},
 		"exec": {},
 	},
+	// pnpm recursive/m/multi run a nested command in every workspace.
+	prefixCommands: map[string]struct{}{
+		"recursive": {},
+		"m":         {},
+		"multi":     {},
+	},
+	nonInstall: managedNonInstall,
 	valueFlags: map[string]struct{}{
 		"--dir": {}, "-C": {}, "--registry": {}, "--filter": {}, "-F": {},
 		"--filter-prod": {}, "--reporter": {}, "--loglevel": {}, "--config-dir": {},
@@ -140,6 +170,7 @@ var yarnManager = manager{
 	nonInstallGlobal: map[string]struct{}{
 		"bin": {}, "dir": {}, "ls": {}, "list": {}, "remove": {}, "rm": {},
 	},
+	nonInstall:     managedNonInstall,
 	globalCommand:  true,
 	defaultInstall: true,
 	valueFlags: map[string]struct{}{
@@ -183,10 +214,17 @@ var bunManager = manager{
 		"install": {},
 		"i":       {},
 		"update":  {},
+		"ci":      {},
 	},
 	fetch: map[string]struct{}{
 		"x": {},
 	},
+	// bun ci installs the project from the lockfile and takes no package
+	// arguments, exactly like npm ci.
+	projectOnly: map[string]struct{}{
+		"ci": {},
+	},
+	nonInstall:     managedNonInstall,
 	defaultInstall: true,
 	valueFlags: map[string]struct{}{
 		"--config": {}, "-c": {}, "--ca": {}, "--cafile": {}, "--cache-dir": {},
@@ -194,6 +232,10 @@ var bunManager = manager{
 		"--concurrent-scripts": {}, "--network-concurrency": {}, "--omit": {},
 		"--linker": {}, "--minimum-release-age": {}, "--cpu": {}, "--os": {},
 		"--target": {}, "--trust": {},
+		// --filter names a workspace pattern; --env-file a path;
+		// --minimum-release-age-excludes a package list. None of them is a
+		// package to install.
+		"--filter": {}, "--env-file": {}, "--minimum-release-age-excludes": {},
 	},
 	packageValueFlags: map[string]struct{}{
 		// bun --trust adds the named packages to trustedDependencies and
@@ -210,7 +252,9 @@ var bunManager = manager{
 		"--help": {}, "-h": {}, "-d": {}, "--dev": {}, "--development": {},
 		"--optional": {}, "--no-optional": {}, "--peer": {}, "--no-peer": {},
 		"-E": {}, "--exact": {}, "-a": {}, "--analyze": {}, "--only-missing": {},
-		"--no-install": {},
+		"--no-install": {}, "--offline": {}, "--prefer-offline": {},
+		"--version": {}, "--no-env-file": {}, "--use-system-ca": {},
+		"--use-openssl-ca": {}, "--use-bundled-ca": {},
 	},
 	dirFlags:  map[string]struct{}{"--cwd": {}},
 	lockfile:  "bun.lock",
@@ -258,17 +302,6 @@ func resolveManaged(m manager, dir string, args []string) Resolution {
 		}
 		return Resolution{}
 	}
-	if m.globalCommand && command == "global" {
-		return resolveGlobalCommand(m, dir, rest)
-	}
-	if _, fetch := m.fetch[command]; fetch {
-		return resolveManagedFetch(command, rest)
-	}
-	if _, installs := m.install[command]; !installs {
-		// A command that neither installs nor fetches (`run`, `test`,
-		// `remove`, `publish`, `audit`) is forwarded without a check.
-		return Resolution{}
-	}
 
 	// A global install never reads the project this command happens to run
 	// in: with no package arguments there is nothing to install there, and
@@ -278,6 +311,36 @@ func resolveManaged(m manager, dir string, args []string) Resolution {
 	ambiguousReason := []string(nil)
 	if ambiguous {
 		ambiguousReason = []string{"an option before the command may take a value"}
+	}
+
+	if m.globalCommand && command == "global" {
+		return resolveGlobalCommand(m, dir, rest)
+	}
+	if command == "create" || command == "init" {
+		// `pnpm create vite`, `yarn create vite` and `bun create vite`
+		// fetch and run create-vite; a bare `init` only scaffolds locally.
+		return resolveManagedInitializer(m, command, rest)
+	}
+	if m.name == "yarn" && command == "workspace" {
+		return resolveYarnWorkspace(m, dir, rest)
+	}
+	if m.name == "yarn" && command == "workspaces" {
+		return resolveYarnWorkspaces(m, dir, rest)
+	}
+	if _, prefix := m.prefixCommands[command]; prefix {
+		return resolveManagedNested(m, dir, command, rest)
+	}
+	if _, fetch := m.fetch[command]; fetch {
+		return resolveManagedFetch(command, rest)
+	}
+	if _, onlyProject := m.projectOnly[command]; onlyProject {
+		if global {
+			return Resolution{Command: command, Unresolved: ambiguousReason, Incomplete: ambiguous}
+		}
+		return resolveManagedProject(m, dir, command, ambiguous, ambiguousReason)
+	}
+	if _, installs := m.install[command]; !installs {
+		return resolveManagedNonInstall(m, command)
 	}
 
 	specs, unresolved := argumentSpecs(rest, m.valueFlags, m.packageValueFlags, m.boolFlags, managerArgumentSpec)
@@ -294,6 +357,212 @@ func resolveManaged(m manager, dir string, args []string) Resolution {
 		Unresolved: unresolved,
 		Incomplete: len(unresolved) > 0 || ambiguous,
 	}
+}
+
+// resolveManagedNonInstall forwards a subcommand that is known to install
+// nothing. An unknown subcommand is incomplete instead of unchecked: `pnpm
+// create`, `yarn create` and `bun create` are fetches, and a manager's own
+// future subcommand may be one too. npm is deliberately not treated this way in
+// ResolveNPM: its command surface is much larger (view, link, patch, pkg, …) and
+// M1 forwards those, so switching only this family keeps the two paths honest
+// about what each one knows.
+func resolveManagedNonInstall(m manager, command string) Resolution {
+	if _, known := m.nonInstall[command]; known {
+		return Resolution{}
+	}
+	return Resolution{
+		Command:    command,
+		Unresolved: []string{m.name + " " + command + " is not checked by the guard"},
+		Incomplete: true,
+	}
+}
+
+// resolveManagedNested resolves the command a prefix subcommand runs (pnpm
+// recursive/m/multi, yarn workspace, yarn workspaces foreach). The nested
+// command line is resolved as the manager's own, so a named package is checked.
+// A bare install reads the root project, whose lockfile pins every workspace's
+// packages, so the whole install set is visible from it.
+func resolveManagedNested(m manager, dir, prefix string, nested []string) Resolution {
+	res := resolveManaged(m, dir, nested)
+	if res.Command != "" {
+		res.Command = prefix + " " + res.Command
+	} else if res.Source != "" || res.Incomplete {
+		res.Command = prefix
+	}
+	return res
+}
+
+// resolveYarnWorkspace resolves `yarn workspace <name> <command…>`. The
+// workspace name is a value, not a package, and the rest is the command Yarn
+// reruns inside that workspace.
+func resolveYarnWorkspace(m manager, dir string, rest []string) Resolution {
+	if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+		return Resolution{
+			Command:    "workspace",
+			Unresolved: []string{"yarn workspace without a workspace name is not checked by the guard"},
+			Incomplete: true,
+		}
+	}
+	if len(rest) == 1 {
+		return Resolution{
+			Command:    "workspace",
+			Unresolved: []string{"yarn workspace without a command is not checked by the guard"},
+			Incomplete: true,
+		}
+	}
+	return resolveManagedNested(m, dir, "workspace", rest[1:])
+}
+
+// resolveYarnWorkspaces resolves `yarn workspaces info|list` (read-only) and
+// `yarn workspaces foreach [opts] <command…>`. Anything else is incomplete.
+func resolveYarnWorkspaces(m manager, dir string, rest []string) Resolution {
+	if len(rest) == 0 {
+		return Resolution{
+			Command:    "workspaces",
+			Unresolved: []string{"yarn workspaces without a subcommand is not checked by the guard"},
+			Incomplete: true,
+		}
+	}
+	switch rest[0] {
+	case "info", "list", "ls":
+		return Resolution{}
+	case "foreach":
+		nested, ok := yarnForeachCommand(rest[1:])
+		if !ok {
+			return Resolution{
+				Command:    "workspaces foreach",
+				Unresolved: []string{"yarn workspaces foreach options are not recognized"},
+				Incomplete: true,
+			}
+		}
+		return resolveManagedNested(m, dir, "workspaces foreach", nested)
+	default:
+		return Resolution{
+			Command:    "workspaces " + rest[0],
+			Unresolved: []string{"yarn workspaces " + rest[0] + " is not checked by the guard"},
+			Incomplete: true,
+		}
+	}
+}
+
+// yarnForeachCommand strips `yarn workspaces foreach`'s own options and returns
+// the command they precede. An option it does not know makes the invocation
+// unparseable rather than guessed.
+func yarnForeachCommand(args []string) ([]string, bool) {
+	valueFlags := map[string]struct{}{
+		"-j": {}, "--jobs": {}, "--from": {}, "--since": {},
+		"--include": {}, "--exclude": {}, "-x": {},
+	}
+	boolFlags := map[string]struct{}{
+		"-A": {}, "--all": {}, "-R": {}, "--recursive": {}, "-W": {},
+		"--worktree": {}, "-p": {}, "--parallel": {}, "-i": {}, "--interlaced": {},
+		"-t": {}, "--topological": {}, "--topological-dev": {}, "--dry-run": {},
+		"--no-private": {}, "-v": {}, "--verbose": {},
+	}
+	i := 0
+	for i < len(args) {
+		arg := args[i]
+		if arg == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		name, _, inline := strings.Cut(arg, "=")
+		if _, takesValue := valueFlags[name]; takesValue {
+			i++
+			if !inline {
+				i++
+			}
+			continue
+		}
+		if _, boolean := boolFlags[name]; boolean {
+			i++
+			continue
+		}
+		return nil, false
+	}
+	if i >= len(args) {
+		return nil, false
+	}
+	return args[i:], true
+}
+
+// resolveManagedInitializer resolves `create <name>` and `init <name>`. Both
+// fetch and run create-<name>; the initializer is checked at the exact version
+// when one is pinned. A bare `init` (and `init -y`) only scaffolds a manifest
+// locally and installs nothing.
+func resolveManagedInitializer(m manager, command string, rest []string) Resolution {
+	i := 0
+	for i < len(rest) {
+		arg := rest[i]
+		if arg == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		switch arg {
+		case "-h", "--help":
+			return Resolution{}
+		case "-y", "--yes", "-p", "--private":
+			i++
+			continue
+		default:
+			return Resolution{
+				Command:    command,
+				Unresolved: []string{"an option after `" + m.name + " " + command + "` is not recognized"},
+				Incomplete: true,
+			}
+		}
+	}
+	if i >= len(rest) {
+		// A bare create prints usage; a bare init scaffolds package.json.
+		return Resolution{}
+	}
+	spec, reason := initializerSpec(rest[i])
+	if reason != "" {
+		return Resolution{
+			Command:    command,
+			Unresolved: []string{reason},
+			Incomplete: true,
+		}
+	}
+	return Resolution{Command: command, Specs: []PkgSpec{spec}, Source: "arguments"}
+}
+
+// initializerSpec maps an initializer name onto the package it fetches:
+// `vite` is create-vite, `@scope` is @scope/create and `@scope/name` is
+// @scope/create-name. Anything that is not a registry name cannot be checked.
+func initializerSpec(arg string) (PkgSpec, string) {
+	spec := strings.TrimSpace(arg)
+	if spec == "" {
+		return PkgSpec{}, "an empty initializer"
+	}
+	if nonRegistrySpec(spec) != "" {
+		return PkgSpec{}, "an initializer that is not a registry package"
+	}
+	name, version, hasVersion := splitNpmAt(spec)
+	if !hasVersion {
+		name = spec
+	}
+	var pkg string
+	if strings.HasPrefix(name, "@") {
+		scope, rest, scoped := strings.Cut(name, "/")
+		if scoped {
+			pkg = scope + "/create-" + rest
+		} else {
+			pkg = scope + "/create"
+		}
+	} else {
+		pkg = "create-" + name
+	}
+	if reason := invalidNPMName(pkg); reason != "" {
+		return PkgSpec{}, "an initializer that is not a registry package"
+	}
+	return PkgSpec{Ecosystem: EcosystemNPM, Name: strings.ToLower(pkg), Version: exactNPMVersion(version)}, ""
 }
 
 // resolveGlobalCommand resolves `yarn global <command>`. Only add and the

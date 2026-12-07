@@ -87,8 +87,8 @@ func newGuardInventoryCmd(opts *rootOptions) *cobra.Command {
 
 // newGuardPMCmd runs one package manager or executor behind the guard. The
 // guard's own flags come before the package manager command, so every argument
-// after it is forwarded unchanged: npm and pnpm have their own --offline, and a
-// flag this shim stripped there would change what the manager does.
+// after it is forwarded unchanged. The guard's --offline is the shim's, not the
+// manager's: only npm keeps it in the forwarded argv, as M1 did.
 func newGuardPMCmd(opts *rootOptions, pm string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                pm + " [args...]",
@@ -260,8 +260,9 @@ func stripGlobalFlags(opts *rootOptions, pm string, args []string) (forwarded []
 // parseGuardShimArgs reads the shim flags that precede the package manager
 // command and returns the arguments to forward. An option the shim does not
 // know ends the shim's flags: it and everything after it belong to npm.
-// --offline is both a guard flag and an npm flag, so it also stays in the
-// forwarded arguments.
+// --offline is both a guard flag and an npm flag, so for npm it also stays in
+// the forwarded arguments; for the other managers it is consumed as the guard's
+// own flag and never reaches the manager's argv.
 func parseGuardShimArgs(args []string) (opts guardShimOptions, forwarded []string, help bool, err error) {
 	return parseGuardShimArgsFor("npm", args)
 }
@@ -299,9 +300,14 @@ func parseGuardShimArgsFor(pm string, args []string) (opts guardShimOptions, for
 				opts.strict = enabled
 			case "--offline":
 				opts.offline = enabled
-				// npm understands --offline too; keep it so npm's own
-				// behavior is unchanged.
-				prefix = append(prefix, arg)
+				// npm has its own --offline, so M1 kept the guard flag in
+				// npm's argv. The other managers must resolve on the command
+				// line as the user typed it: the guard's own flag is not one
+				// of theirs, and injecting it changes what their resolver and
+				// the manager itself see.
+				if pm == "npm" {
+					prefix = append(prefix, arg)
+				}
 			case "--no-guard":
 				opts.noGuard = enabled
 			case "--check":
