@@ -206,10 +206,17 @@ type Result struct {
 	Unresolved []string       `json:"unresolved,omitempty"`
 }
 
-// NPMFamily reports whether a package manager uses the npm resolver and static
-// pass. Milestone M1 ships npm only.
+// NPMFamily reports whether a package manager reads a node project: the
+// manifest, a lockfile and the static pass are shared by npm, pnpm, Yarn and
+// bun. The executors (npx, bunx) run one package and read no project, so they
+// are not part of the family.
 func NPMFamily(pm string) bool {
-	return pm == "npm"
+	switch pm {
+	case "npm", "pnpm", "yarn", "bun":
+		return true
+	default:
+		return false
+	}
 }
 
 // Check runs the static pass, resolves what the invocation would install,
@@ -236,21 +243,24 @@ func Check(ctx context.Context, deps Deps, req Request) (Result, error) {
 	result := Result{Index: indexInfo(deps.Index, now, staleAfter)}
 	incomplete := false
 	if NPMFamily(req.PM) {
-		// --prefix/-C moves the project the invocation reads, so the static
-		// pass reads the same directory as the manifest resolution.
-		result.Verdict.Signals = ScanProject(npmProjectDir(req.Dir, req.Args))
-		resolution := ResolveNPM(req.Dir, req.Args)
-		result.Command = resolution.Command
-		result.Unresolved = resolution.Unresolved
-		incomplete = resolution.Incomplete
-		for _, spec := range resolution.Specs {
-			result.Specs = append(result.Specs, ResolvedSpec{
-				Ecosystem: spec.Ecosystem,
-				Name:      spec.Name,
-				Version:   spec.Version,
-				Source:    resolution.Source,
-			})
-		}
+		// --prefix/-C/--dir/--cwd moves the project the invocation reads, so
+		// the static pass reads the same directory as the manifest
+		// resolution.
+		result.Verdict.Signals = ScanProject(pmProjectDir(req.PM, req.Dir, req.Args))
+	}
+	// Resolve is empty for a command that installs nothing (npm run, pnpm
+	// remove), so those proceed as "nothing to check".
+	resolution := Resolve(req.PM, req.Dir, req.Args)
+	result.Command = resolution.Command
+	result.Unresolved = resolution.Unresolved
+	incomplete = resolution.Incomplete
+	for _, spec := range resolution.Specs {
+		result.Specs = append(result.Specs, ResolvedSpec{
+			Ecosystem: spec.Ecosystem,
+			Name:      spec.Name,
+			Version:   spec.Version,
+			Source:    resolution.Source,
+		})
 	}
 
 	checks := 0

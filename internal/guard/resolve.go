@@ -386,11 +386,22 @@ func npmProjectDir(dir string, args []string) string {
 	return dir
 }
 
-// npmArgumentSpecs reads the package positionals of an install command line.
+// npmArgumentSpecs reads the package positionals of an npm install command
+// line with npm's option tables.
+func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
+	return argumentSpecs(args, npmValueFlags, npmPackageValueFlags, npmBoolFlags, npmArgumentSpec)
+}
+
+// argumentSpecs reads the package positionals of an install command line.
 // Known flags and their values are skipped; an option the resolver does not
 // know stops the walk, because its value could otherwise be read as a package
-// name.
-func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
+// name. The tables and the spec parser belong to the package manager, so each
+// one's own option grammar is what decides.
+func argumentSpecs(
+	args []string,
+	valueFlags, packageValueFlags, boolFlags map[string]struct{},
+	parseSpec func(string) (PkgSpec, string),
+) ([]PkgSpec, []string) {
 	specs := make([]PkgSpec, 0, len(args))
 	unresolved := make([]string, 0, 1)
 	seen := make(map[string]struct{}, len(args))
@@ -405,7 +416,7 @@ func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
 		specs = append(specs, spec)
 	}
 	add := func(arg string) {
-		spec, reason := npmArgumentSpec(arg)
+		spec, reason := parseSpec(arg)
 		if reason != "" {
 			if !containsString(unresolved, reason) {
 				unresolved = append(unresolved, reason)
@@ -416,7 +427,9 @@ func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
 	}
 	addPackageList := func(value string) {
 		for _, token := range strings.Split(value, ",") {
-			if spec, ok := npmRegistrySpec(token); ok {
+			// A token that is not a registry package (a URL, a path, a
+			// keyword such as "all") is not a package list entry.
+			if spec, reason := parseSpec(strings.TrimSpace(token)); reason == "" {
 				addSpec(spec)
 			}
 		}
@@ -437,44 +450,28 @@ func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
 			continue
 		}
 		if name, value, inline := strings.Cut(arg, "="); inline {
-			if _, packages := npmPackageValueFlags[name]; packages {
+			if _, packages := packageValueFlags[name]; packages {
 				addPackageList(value)
 			}
 			continue
 		}
-		if _, takesValue := npmValueFlags[arg]; takesValue {
+		if _, takesValue := valueFlags[arg]; takesValue {
 			// A flag whose value is a package list still names packages to
 			// check; a config value is only skipped.
-			if _, packages := npmPackageValueFlags[arg]; packages && i+1 < len(args) {
+			if _, packages := packageValueFlags[arg]; packages && i+1 < len(args) {
 				addPackageList(args[i+1])
 			}
 			i++
 			continue
 		}
-		if _, boolean := npmBoolFlags[arg]; boolean {
+		if _, boolean := boolFlags[arg]; boolean {
 			continue
 		}
 		unresolved = append(unresolved, "an option the resolver does not recognize")
 		break
 	}
-	sort.Slice(specs, func(i, j int) bool {
-		if specs[i].Name != specs[j].Name {
-			return specs[i].Name < specs[j].Name
-		}
-		return specs[i].Version < specs[j].Version
-	})
+	sortSpecs(specs)
 	return specs, unresolved
-}
-
-// npmRegistrySpec parses a value-flag argument as a registry package, reporting
-// false for anything that is not one: a URL, a path, a git shorthand or a
-// keyword such as "all" that npm accepts for its other value flags.
-func npmRegistrySpec(arg string) (PkgSpec, bool) {
-	spec, reason := npmArgumentSpec(strings.TrimSpace(arg))
-	if reason != "" {
-		return PkgSpec{}, false
-	}
-	return spec, true
 }
 
 // npmArgumentSpec maps one install argument onto an exact npm package. A
@@ -640,8 +637,15 @@ func resolveFromProject(dir, command string) Resolution {
 	if !ok {
 		return res
 	}
+	return projectResolution(command, manifest, readLockfilePins(dir))
+}
 
-	pins := readLockfilePins(dir)
+// projectResolution lists every package a project installs: each package the
+// lockfile pins, plus any manifest dependency the lockfile does not pin. It is
+// the shared body of the npm and pnpm/yarn/bun project resolvers, so the
+// managers agree on what a manifest contributes.
+func projectResolution(command string, manifest projectManifest, pins map[string][]string) Resolution {
+	res := Resolution{Command: command, Source: "package.json"}
 	seen := make(map[string]struct{}, len(pins))
 	add := func(name, version string) {
 		name = strings.ToLower(name)
@@ -671,12 +675,7 @@ func resolveFromProject(dir, command string) Resolution {
 		add(dep.name, exactNPMVersion(dep.spec))
 	}
 
-	sort.Slice(res.Specs, func(i, j int) bool {
-		if res.Specs[i].Name != res.Specs[j].Name {
-			return res.Specs[i].Name < res.Specs[j].Name
-		}
-		return res.Specs[i].Version < res.Specs[j].Version
-	})
+	sortSpecs(res.Specs)
 	return res
 }
 

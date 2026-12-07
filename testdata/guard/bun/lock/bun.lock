@@ -1,0 +1,19 @@
+{
+  // Bun's text lockfile (Bun 1.2+), JSONC: comments and trailing commas are
+  // deliberate, because the real file has them.
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "guard-bun-fixture",
+      "dependencies": {
+        "direct": "^2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "direct": ["direct@2.0.0", "", { "transitive": "^0.1.0" }, "sha512-direct"],
+    "transitive": ["transitive@0.1.0", "", {}, "sha512-transitive"],
+    "@scope/nested": ["@scope/nested@4.5.6", "", {}, "sha512-nested"],
+    "evil-dep": ["evil-dep@6.6.6", "", {}, "sha512-evil"],
+  },
+}

@@ -517,7 +517,7 @@ func TestStripGlobalFlags(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := &rootOptions{}
-			forwarded, changed, err := stripGlobalFlags(opts, tc.args)
+			forwarded, changed, err := stripGlobalFlags(opts, "npm", tc.args)
 			if err != nil {
 				t.Fatalf("stripGlobalFlags: %v", err)
 			}
@@ -543,7 +543,7 @@ func TestStripGlobalFlagsNeedsAValue(t *testing.T) {
 		{"--log-format"},
 		{"--log-level"},
 	} {
-		if _, _, err := stripGlobalFlags(&rootOptions{}, args); err == nil {
+		if _, _, err := stripGlobalFlags(&rootOptions{}, "npm", args); err == nil {
 			t.Fatalf("stripGlobalFlags(%v) accepted a missing value", args)
 		}
 	}
