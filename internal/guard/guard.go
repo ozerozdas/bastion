@@ -236,7 +236,9 @@ func Check(ctx context.Context, deps Deps, req Request) (Result, error) {
 	result := Result{Index: indexInfo(deps.Index, now, staleAfter)}
 	incomplete := false
 	if NPMFamily(req.PM) {
-		result.Verdict.Signals = ScanProject(req.Dir)
+		// --prefix/-C moves the project the invocation reads, so the static
+		// pass reads the same directory as the manifest resolution.
+		result.Verdict.Signals = ScanProject(npmProjectDir(req.Dir, req.Args))
 		resolution := ResolveNPM(req.Dir, req.Args)
 		result.Command = resolution.Command
 		result.Unresolved = resolution.Unresolved

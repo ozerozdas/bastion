@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -97,6 +98,17 @@ var npmValueFlags = map[string]struct{}{
 }
 
 // npmBoolFlags take no value, so the next argument may be a package name.
+// npmPackageValueFlags take a list of package names as their value rather than
+// configuration. npm 11's --allow-scripts is the one that does, and it is meant
+// for exactly the global install (`npm install -g --allow-scripts esbuild`)
+// where the package must not be swallowed. The other value flags take a
+// registry URL, a path or one of npm's own "all"/"none"/"root" keywords, so
+// reading their argument as a package name would check a package nobody asked
+// to install.
+var npmPackageValueFlags = map[string]struct{}{
+	"--allow-scripts": {},
+}
+
 var npmBoolFlags = map[string]struct{}{
 	"--save":                          {},
 	"-S":                              {},
@@ -200,7 +212,10 @@ type Resolution struct {
 // dependencies) plus any manifest dependency the lockfile does not pin.
 // Anything it cannot map exactly is reported as unresolved, never guessed.
 func ResolveNPM(dir string, args []string) Resolution {
-	command, rest, ok, unknownOption := npmInstallCommand(args)
+	// --prefix/-C moves the project npm reads, so the manifest, lockfile and
+	// static pass come from there rather than from the working directory.
+	dir = npmProjectDir(dir, args)
+	command, rest, ok, ambiguous, unknownOption := npmInstallCommand(args)
 	if unknownOption {
 		return Resolution{
 			Unresolved: []string{"an npm option before the command is not recognized"},
@@ -217,28 +232,55 @@ func ResolveNPM(dir string, args []string) Resolution {
 		}
 		return Resolution{}
 	}
+	// A global install never reads the project this command happens to run in:
+	// with no package arguments there is nothing to install there, and treating
+	// the working directory's dependencies as requested would both over-report
+	// and hide a package the option above swallowed.
+	global := npmGlobalFlag(args)
+	ambiguousReason := []string(nil)
+	if ambiguous {
+		ambiguousReason = []string{"an option before the command may take a value"}
+	}
+
 	if command == npmCICommand {
-		return resolveFromProject(dir, command)
+		if global {
+			return Resolution{Command: command, Unresolved: ambiguousReason, Incomplete: ambiguous}
+		}
+		result := resolveFromProject(dir, command)
+		result.Unresolved = ambiguousReason
+		result.Incomplete = ambiguous
+		return result
 	}
 
 	specs, unresolved := npmArgumentSpecs(rest)
 	if len(specs) == 0 && len(unresolved) == 0 {
+		if global {
+			return Resolution{Command: command, Unresolved: ambiguousReason, Incomplete: ambiguous}
+		}
 		// A bare install: the packages come from the manifest in front of us.
-		return resolveFromProject(dir, command)
+		result := resolveFromProject(dir, command)
+		result.Unresolved = ambiguousReason
+		result.Incomplete = ambiguous
+		return result
 	}
 	return Resolution{
 		Command:    command,
 		Specs:      specs,
 		Source:     "arguments",
 		Unresolved: unresolved,
-		Incomplete: len(unresolved) > 0,
+		Incomplete: len(unresolved) > 0 || ambiguous,
 	}
 }
 
 // npmInstallCommand finds the install subcommand, skipping the global options
 // that precede it. It reports false for any other npm command, so a `run`,
 // `test` or `publish` invocation is forwarded without a package check.
-func npmInstallCommand(args []string) (command string, rest []string, ok, unknownOption bool) {
+//
+// ambiguous is true when an unknown option was treated as boolean because the
+// next argument is unmistakably the install command: if the option really takes
+// a value, that command was its value and the resolution saw less than the
+// whole invocation.
+func npmInstallCommand(args []string) (command string, rest []string, ok, ambiguous, unknownOption bool) {
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -266,24 +308,83 @@ func npmInstallCommand(args []string) (command string, rest []string, ok, unknow
 		// argument could move the install command. Treat it as boolean only
 		// when the next argument is unmistakably the install command.
 		if i+1 < len(args) && isNPMInstallCommand(args[i+1]) {
+			ambiguous = true
 			i++
 			continue
 		}
-		return "", nil, false, true
+		return "", nil, false, false, true
 	}
 	if i >= len(args) {
-		return "", nil, false, false
+		return "", nil, false, false, false
 	}
 	command = args[i]
 	if command != npmCICommand && !isNPMInstallCommand(command) {
-		return command, nil, false, false
+		return command, nil, false, false, false
 	}
-	return command, args[i+1:], true, false
+	return command, args[i+1:], true, ambiguous, false
 }
 
 func isNPMInstallCommand(command string) bool {
 	_, ok := npmInstallCommands[command]
 	return ok
+}
+
+// npmGlobalFlag reports whether the invocation is a global install. It scans
+// every argument, because npm accepts -g/--global on either side of the
+// command.
+func npmGlobalFlag(args []string) bool {
+	for _, arg := range args {
+		name, value, inline := strings.Cut(arg, "=")
+		if name != "--global" && name != "-g" {
+			continue
+		}
+		if !inline {
+			return true
+		}
+		enabled, err := strconv.ParseBool(value)
+		if err == nil && enabled {
+			return true
+		}
+	}
+	return false
+}
+
+// npmProjectDir returns the project directory the invocation reads: npm's
+// --prefix/-C changes it, relative to the working directory unless absolute. A
+// value flag's argument is skipped so a package or path that happens to be
+// named --prefix is not mistaken for the flag.
+func npmProjectDir(dir string, args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			continue
+		}
+		name, value, inline := strings.Cut(arg, "=")
+		if name == "--prefix" || name == "-C" {
+			if !inline {
+				if i+1 >= len(args) {
+					break
+				}
+				value = args[i+1]
+				i++
+			}
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return dir
+			}
+			if filepath.IsAbs(value) {
+				return filepath.Clean(value)
+			}
+			return filepath.Join(dir, value)
+		}
+		if _, takesValue := npmValueFlags[name]; takesValue && !inline {
+			i++
+		}
+	}
+	return dir
 }
 
 // npmArgumentSpecs reads the package positionals of an install command line.
@@ -296,6 +397,14 @@ func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
 	seen := make(map[string]struct{}, len(args))
 	positional := false
 
+	addSpec := func(spec PkgSpec) {
+		key := spec.Name + "\x00" + spec.Version
+		if _, duplicate := seen[key]; duplicate {
+			return
+		}
+		seen[key] = struct{}{}
+		specs = append(specs, spec)
+	}
 	add := func(arg string) {
 		spec, reason := npmArgumentSpec(arg)
 		if reason != "" {
@@ -304,12 +413,14 @@ func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
 			}
 			return
 		}
-		key := spec.Name + "\x00" + spec.Version
-		if _, duplicate := seen[key]; duplicate {
-			return
+		addSpec(spec)
+	}
+	addPackageList := func(value string) {
+		for _, token := range strings.Split(value, ",") {
+			if spec, ok := npmRegistrySpec(token); ok {
+				addSpec(spec)
+			}
 		}
-		seen[key] = struct{}{}
-		specs = append(specs, spec)
 	}
 
 	for i := 0; i < len(args); i++ {
@@ -326,10 +437,18 @@ func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
 			add(arg)
 			continue
 		}
-		if _, _, inline := strings.Cut(arg, "="); inline {
+		if name, value, inline := strings.Cut(arg, "="); inline {
+			if _, packages := npmPackageValueFlags[name]; packages {
+				addPackageList(value)
+			}
 			continue
 		}
 		if _, takesValue := npmValueFlags[arg]; takesValue {
+			// A flag whose value is a package list still names packages to
+			// check; a config value is only skipped.
+			if _, packages := npmPackageValueFlags[arg]; packages && i+1 < len(args) {
+				addPackageList(args[i+1])
+			}
 			i++
 			continue
 		}
@@ -346,6 +465,17 @@ func npmArgumentSpecs(args []string) ([]PkgSpec, []string) {
 		return specs[i].Version < specs[j].Version
 	})
 	return specs, unresolved
+}
+
+// npmRegistrySpec parses a value-flag argument as a registry package, reporting
+// false for anything that is not one: a URL, a path, a git shorthand or a
+// keyword such as "all" that npm accepts for its other value flags.
+func npmRegistrySpec(arg string) (PkgSpec, bool) {
+	spec, reason := npmArgumentSpec(strings.TrimSpace(arg))
+	if reason != "" {
+		return PkgSpec{}, false
+	}
+	return spec, true
 }
 
 // npmArgumentSpec maps one install argument onto an exact npm package. A

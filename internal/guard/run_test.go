@@ -381,6 +381,40 @@ func TestRunBlocksMatchedInventoryEntry(t *testing.T) {
 	}
 }
 
+func TestRunStaticPassAndResolutionUsePrefixDirectory(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	// The working directory looks clean; only the prefix project has the
+	// signal and the dependency.
+	writeFile(t, dir, "package.json", `{"dependencies":{"clean-dep":"1.0.0"}}`)
+	prefix := filepath.Join(dir, "nested")
+	if err := os.MkdirAll(prefix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, prefix, "package.json", `{"dependencies":{"evil-dep":"2.0.0"}}`)
+	writeFile(t, prefix, ".npmrc", "ignore-scripts=false\n")
+
+	matcher := &fakeMatcher{
+		hits:    map[string][]malwaredb.Match{"npm|evil-dep|2.0.0": {{ID: "MAL-2026-0501"}}},
+		checked: true,
+	}
+	result, err := Run(context.Background(), Deps{Matcher: matcher, Index: recentIndex(now)}, Request{
+		PM:      "npm",
+		Args:    []string{"install", "--prefix", "nested"},
+		Dir:     dir,
+		Options: Options{Now: now, Check: true},
+	}, &bytes.Buffer{}, FormatTable)
+	if !errors.Is(err, ErrBlocked) {
+		t.Fatalf("Run error = %v, want ErrBlocked for the evil dependency", err)
+	}
+	if len(result.Specs) != 1 || result.Specs[0].Name != "evil-dep" {
+		t.Fatalf("specs = %+v, want the prefix project's dependency", result.Specs)
+	}
+	if len(result.Verdict.Signals) != 1 || !strings.Contains(result.Verdict.Signals[0].Message, "re-enables install scripts") {
+		t.Fatalf("signals = %+v, want the prefix project's .npmrc signal", result.Verdict.Signals)
+	}
+}
+
 func TestRunNoGuardSkipsCheckAndExecs(t *testing.T) {
 	matcher := &fakeMatcher{
 		hits:    map[string][]malwaredb.Match{"npm|left-pad|1.0.0": {{ID: "MAL-2026-0001"}}},
