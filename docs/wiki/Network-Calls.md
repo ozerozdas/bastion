@@ -31,6 +31,11 @@ it on: Trivy runs with `--disable-telemetry --skip-version-check`, scans query
 | `codeload.github.com/opengrep/opengrep-rules` | Same moment as the binary | The pinned Opengrep rule set, ~1.1 MB, unpacked under `<cache>/modules/opengrep-v1.33.1/rules`. Sends your IP and `User-Agent: bastion/<version>`; its SHA-256 is checked first |
 | `feeds.feedburner.com`, `www.bleepingcomputer.com`, `www.cisa.gov`, `isc.sans.edu`, `krebsonsecurity.com`, `www.securityweek.com`, `www.darkreading.com`, `www.exploit-db.com`, `googleprojectzero.blogspot.com`, `portswigger.net`, `www.reddit.com` | Only after you turn Security News on in the UI; at most every 30 minutes per enabled source (2 minutes after a failure) | The source's RSS/Atom feed: article titles, short summaries, publication dates and links. Sends your IP and `User-Agent: bastion/<version>`; each feed is cached in memory and only its sanitized text and http(s) links reach the UI or MCP. Redirects are followed only within the same host |
 
+The install-time guard (`bastion guard`) adds no destination to this list: it reads
+only local files and the local index cache. `bastion guard inventory` makes no network
+call at all; the guard reuses the `ossf/malicious-packages` index calls above and never
+downloads from a shim invocation.
+
 The Opengrep rule set is licensed LGPL-2.1 with the Commons Clause. Bastion does
 not vendor it: it is downloaded at runtime, only after you opt in, into the cache
 directory. The Opengrep binary is a separate download under its own licence.

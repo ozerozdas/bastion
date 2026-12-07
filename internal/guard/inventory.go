@@ -1,0 +1,453 @@
+package guard
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	// maxManifestBytes bounds one extensions.json or package.json read. The
+	// files are untrusted data: a larger one is skipped instead of parsed.
+	maxManifestBytes = 4 << 20
+	// maxMCPConfigBytes bounds one MCP client config read.
+	maxMCPConfigBytes = 1 << 20
+	// maxInventoryEntries bounds how many entries one reader returns, so a
+	// hostile directory or config list cannot blow up the report.
+	maxInventoryEntries = 10_000
+)
+
+// extensionRecord is one entry of a Code-family extensions.json. Only the
+// fields that identify the extension and its disabled state are decoded.
+type extensionRecord struct {
+	Identifier struct {
+		ID string `json:"id"`
+	} `json:"identifier"`
+	Version          string `json:"version"`
+	RelativeLocation string `json:"relativeLocation"`
+	Location         struct {
+		Path string `json:"path"`
+	} `json:"location"`
+	Metadata struct {
+		Disabled bool `json:"disabled"`
+	} `json:"metadata"`
+	Disabled bool  `json:"disabled"`
+	Enabled  *bool `json:"enabled"`
+}
+
+// disabled reports whether the record marks the extension as disabled. VS Code
+// keeps the authoritative state in its storage database, but the forks that
+// write it into extensions.json do so through these fields; anything else is
+// treated as enabled.
+func (r extensionRecord) disabled() bool {
+	if r.Disabled || r.Metadata.Disabled {
+		return true
+	}
+	return r.Enabled != nil && !*r.Enabled
+}
+
+// extensionPackage is the subset of an extension's package.json the inventory
+// needs. A manifest is untrusted: only these three fields are decoded.
+type extensionPackage struct {
+	Publisher string `json:"publisher"`
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+}
+
+// ReadEditors lists the enabled VS Code-family extensions installed under root.
+// It reads <root>/extensions.json for the installed set and each extension's
+// package.json for the authoritative publisher, name and version.
+//
+// A missing or malformed file yields no entries rather than an error: the
+// inventory is best-effort and a wrong default path must read as "not found".
+// Disabled extensions are filtered out; nothing is executed.
+func ReadEditors(root string) []InventoryEntry {
+	if root == "" {
+		return nil
+	}
+	data, ok := readCapped(filepath.Join(root, "extensions.json"), maxManifestBytes)
+	if !ok {
+		return nil
+	}
+	var records []extensionRecord
+	if err := json.Unmarshal(data, &records); err != nil {
+		return nil
+	}
+	if len(records) > maxInventoryEntries {
+		records = records[:maxInventoryEntries]
+	}
+
+	seen := make(map[string]struct{}, len(records))
+	out := make([]InventoryEntry, 0, len(records))
+	for _, record := range records {
+		if record.disabled() {
+			continue
+		}
+		publisher, name := splitExtensionID(record.Identifier.ID)
+		version := record.Version
+
+		if rel := record.extensionDir(); rel != "" {
+			if manifest, ok := readExtensionPackage(root, rel); ok {
+				if manifest.Publisher != "" {
+					publisher = manifest.Publisher
+				}
+				if manifest.Name != "" {
+					name = manifest.Name
+				}
+				if manifest.Version != "" {
+					version = manifest.Version
+				}
+			}
+		}
+		if publisher == "" || name == "" {
+			continue
+		}
+
+		identifier := publisher + "." + name
+		if _, duplicate := seen[identifier]; duplicate {
+			continue
+		}
+		seen[identifier] = struct{}{}
+		out = append(out, InventoryEntry{
+			Kind:      KindExtension,
+			Source:    root,
+			Ecosystem: EcosystemVSCode,
+			Name:      identifier,
+			Version:   version,
+		})
+		if len(out) == maxInventoryEntries {
+			break
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// extensionDir returns the extension's directory name, from relativeLocation
+// or the location basename. A value that could escape root is rejected: the
+// manifest may not point the reader at an arbitrary file.
+func (r extensionRecord) extensionDir() string {
+	rel := strings.TrimSpace(r.RelativeLocation)
+	if rel == "" {
+		rel = filepath.Base(r.Location.Path)
+	}
+	if rel == "" || rel == "." || rel == ".." {
+		return ""
+	}
+	if filepath.IsAbs(rel) || strings.ContainsRune(rel, '/') || strings.ContainsRune(rel, '\\') {
+		return ""
+	}
+	return rel
+}
+
+// splitExtensionID splits a VS Code identifier ("publisher.name") at the first
+// dot. Publishers cannot contain dots; the extension name can.
+func splitExtensionID(id string) (publisher, name string) {
+	publisher, name, ok := strings.Cut(strings.TrimSpace(id), ".")
+	if !ok {
+		return "", ""
+	}
+	return publisher, name
+}
+
+// readExtensionPackage reads <root>/<rel>/package.json within the size budget.
+// A missing, oversized or malformed manifest is reported as not found, so the
+// caller falls back to the fields extensions.json carries.
+func readExtensionPackage(root, rel string) (extensionPackage, bool) {
+	data, ok := readCapped(filepath.Join(root, rel, "package.json"), maxManifestBytes)
+	if !ok {
+		return extensionPackage{}, false
+	}
+	var manifest extensionPackage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return extensionPackage{}, false
+	}
+	return manifest, true
+}
+
+// mcpConfig is the mcpServers map of an MCP client config. Only command and
+// args are decoded: env values (tokens and keys) are never read, printed or
+// matched.
+type mcpConfig struct {
+	MCPServers map[string]mcpServer `json:"mcpServers"`
+}
+
+// mcpServer is one configured MCP server. The env field is deliberately not
+// modelled.
+type mcpServer struct {
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+}
+
+// ReadMCPServers lists the MCP servers configured in paths. Only each server's
+// command and args are read, to recover the package it runs; env is never read.
+//
+// Missing, oversized or malformed files yield no entries rather than an error.
+// A command the resolver cannot map exactly is reported as unresolved instead
+// of guessed.
+func ReadMCPServers(paths []string) []InventoryEntry {
+	seenPaths := make(map[string]struct{}, len(paths))
+	out := make([]InventoryEntry, 0)
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		clean := filepath.Clean(path)
+		if _, duplicate := seenPaths[clean]; duplicate {
+			continue
+		}
+		seenPaths[clean] = struct{}{}
+
+		data, ok := readCapped(clean, maxMCPConfigBytes)
+		if !ok {
+			continue
+		}
+		var config mcpConfig
+		if err := json.Unmarshal(data, &config); err != nil {
+			continue
+		}
+		names := make([]string, 0, len(config.MCPServers))
+		for name := range config.MCPServers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+
+		for _, name := range names {
+			server := config.MCPServers[name]
+			entry := InventoryEntry{Kind: KindMCP, Source: clean}
+			if spec, reason := resolveCommand(server.Command, server.Args); reason == "" {
+				entry.Ecosystem = spec.Ecosystem
+				entry.Name = spec.Name
+				entry.Version = spec.Version
+			} else {
+				entry.Name = name
+				entry.Unresolved = reason
+			}
+			out = append(out, entry)
+			if len(out) == maxInventoryEntries {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// resolveCommand maps an MCP server's command and args onto the package it
+// runs, exactly as the design note allows: npx and bunx resolve to npm, uvx
+// and `pipx run` to PyPI, with a pinned version when the argument carries one.
+// Anything else is left unresolved rather than guessed; reason is empty when
+// the command resolved.
+func resolveCommand(command string, args []string) (PkgSpec, string) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return PkgSpec{}, "no command"
+	}
+	switch filepath.Base(command) {
+	case "npx", "bunx":
+		named, reason := npmSpec(args)
+		if reason != "" {
+			return PkgSpec{}, reason + ": " + command
+		}
+		name, version := splitNpmSpec(named)
+		if name == "" {
+			return PkgSpec{}, "no package argument: " + command
+		}
+		return PkgSpec{Ecosystem: EcosystemNPM, Name: name, Version: version}, ""
+	case "uvx":
+		named, reason := pythonSpec(args, pythonPackageFlags)
+		if reason != "" {
+			return PkgSpec{}, reason + ": " + command
+		}
+		name, version := splitPythonSpec(named)
+		if name == "" {
+			return PkgSpec{}, "no package argument: " + command
+		}
+		return PkgSpec{Ecosystem: EcosystemPyPI, Name: name, Version: version}, ""
+	case "pipx":
+		if len(args) == 0 || args[0] != "run" {
+			return PkgSpec{}, "pipx is only resolved for `run`: " + command
+		}
+		named, reason := pythonSpec(args[1:], pythonPackageFlags)
+		if reason != "" {
+			return PkgSpec{}, reason + ": " + command
+		}
+		name, version := splitPythonSpec(named)
+		if name == "" {
+			return PkgSpec{}, "no package argument: " + command
+		}
+		return PkgSpec{Ecosystem: EcosystemPyPI, Name: name, Version: version}, ""
+	default:
+		return PkgSpec{}, "unsupported command: " + command
+	}
+}
+
+// npmValueFlags are the npx/bunx flags that consume the next argument, so the
+// parser does not mistake a flag's value for the package to run.
+var npmValueFlags = map[string]struct{}{
+	"--package":      {},
+	"-p":             {},
+	"--call":         {},
+	"-c":             {},
+	"--registry":     {},
+	"--cache":        {},
+	"--userconfig":   {},
+	"--node-options": {},
+	"--cwd":          {},
+}
+
+// npmPackageFlags name the package npx/bunx installs, even when the positional
+// argument is a binary from it.
+var npmPackageFlags = map[string]struct{}{
+	"--package": {},
+	"-p":        {},
+}
+
+// pythonValueFlags are the uvx/pipx flags that consume the next argument.
+var pythonValueFlags = map[string]struct{}{
+	"--from":            {},
+	"--spec":            {},
+	"--python":          {},
+	"-p":                {},
+	"--with":            {},
+	"--index":           {},
+	"--index-url":       {},
+	"--extra-index-url": {},
+	"--find-links":      {},
+	"--python-platform": {},
+	"--python-version":  {},
+	"--pip-args":        {},
+}
+
+// pythonPackageFlags name the package uvx/pipx installs.
+var pythonPackageFlags = map[string]struct{}{
+	"--from": {},
+	"--spec": {},
+}
+
+// executorArgs is one parsed executor command line.
+type executorArgs struct {
+	// packages holds the values of the package-naming flags, in order.
+	packages []string
+	// positional holds the non-flag arguments, in order.
+	positional []string
+}
+
+// parseExecutorArgs walks an executor command line, collecting the
+// package-naming flag values and the positional arguments while skipping the
+// values of flags that take one.
+func parseExecutorArgs(args []string, valueFlags, packageFlags map[string]struct{}) executorArgs {
+	var out executorArgs
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			out.positional = append(out.positional, arg)
+			continue
+		}
+		if flag, value, inline := strings.Cut(arg, "="); inline {
+			if _, isPackage := packageFlags[flag]; isPackage {
+				out.packages = append(out.packages, value)
+			}
+			continue
+		}
+		if _, takesValue := valueFlags[arg]; takesValue && i+1 < len(args) {
+			if _, isPackage := packageFlags[arg]; isPackage {
+				out.packages = append(out.packages, args[i+1])
+			}
+			i++
+		}
+	}
+	return out
+}
+
+// npmSpec returns the package spec an npx/bunx command runs. An explicit
+// --package wins, because the positional argument is then one of its binaries.
+func npmSpec(args []string) (string, string) {
+	return singleSpec(parseExecutorArgs(args, npmValueFlags, npmPackageFlags))
+}
+
+// pythonSpec returns the package spec a uvx/pipx command runs, preferring an
+// explicit --from/--spec for the same reason.
+func pythonSpec(args []string, packageFlags map[string]struct{}) (string, string) {
+	return singleSpec(parseExecutorArgs(args, pythonValueFlags, packageFlags))
+}
+
+// singleSpec picks the one package a command names. Several package flags, or
+// no supported form at all, cannot be resolved to a single package.
+func singleSpec(parsed executorArgs) (string, string) {
+	switch len(parsed.packages) {
+	case 0:
+		if len(parsed.positional) == 0 {
+			return "", "no package argument"
+		}
+		return parsed.positional[0], ""
+	case 1:
+		return parsed.packages[0], ""
+	default:
+		return "", "multiple package arguments"
+	}
+}
+
+// splitNpmSpec splits "name@version". A scoped name keeps its leading "@", so
+// "@scope/pkg@1.2.3" yields ("@scope/pkg", "1.2.3") and "@scope/pkg" yields no
+// version.
+func splitNpmSpec(spec string) (name, version string) {
+	spec = strings.TrimSpace(spec)
+	at := strings.LastIndex(spec, "@")
+	if at <= 0 {
+		return spec, ""
+	}
+	return spec[:at], spec[at+1:]
+}
+
+// splitPythonSpec splits a pinned PyPI requirement. Extras are dropped, an
+// exact "==" pin becomes the version, and any other comparator is left
+// unpinned rather than guessed. "name@version" (uv's form) is accepted too.
+func splitPythonSpec(spec string) (name, version string) {
+	spec = strings.TrimSpace(spec)
+	if i := strings.IndexByte(spec, '['); i >= 0 {
+		// Drop the extras group but keep a pin that follows it:
+		// "pkg[cli]==2.0.0" becomes "pkg==2.0.0".
+		if end := strings.IndexByte(spec[i:], ']'); end >= 0 {
+			spec = spec[:i] + spec[i+end+1:]
+		} else {
+			spec = spec[:i]
+		}
+	}
+	if i := strings.Index(spec, "=="); i > 0 {
+		return strings.TrimSpace(spec[:i]), strings.TrimSpace(spec[i+2:])
+	}
+	if i := strings.IndexAny(spec, "<>=!~;"); i > 0 {
+		// A range or environment marker: the package name is exact, the
+		// version is not, so match version-less (all-versions advisories).
+		return strings.TrimSpace(spec[:i]), ""
+	}
+	if at := strings.LastIndex(spec, "@"); at > 0 {
+		return spec[:at], spec[at+1:]
+	}
+	return spec, ""
+}
+
+// readCapped reads a regular file up to limit bytes. Anything else — a
+// missing file, a directory, an oversized or unreadable file — is reported as
+// not found, so a caller never parses a partial document.
+func readCapped(path string, limit int64) ([]byte, bool) {
+	file, err := os.Open(path) // #nosec G304 -- local paths the user asked us to inventory
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = file.Close() }()
+
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit))
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "python-tool": {
+      "command": "uvx",
+      "args": ["mcp-server-git==1.0.0"]
+    },
+    "pipx-tool": {
+      "command": "pipx",
+      "args": ["run", "mcp-pipx@2.0.0"]
+    }
+  }
+}

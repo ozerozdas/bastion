@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "bunny": {
+      "command": "bunx",
+      "args": ["-y", "scratch-mcp@0.1.0"],
+      "env": { "FIXTURE_SECRET": "never-read-this-token" }
+    }
+  }
+}

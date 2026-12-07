@@ -90,6 +90,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newScanCmd(opts))
 	root.AddCommand(newReportCmd(opts))
 	root.AddCommand(newDoctorCmd(opts))
+	root.AddCommand(newGuardCmd(opts))
 	root.AddCommand(newUpdateCmd())
 	// The hidden child the reachability enrichment re-execs itself with.
 	root.AddCommand(newInternalGovulncheckCmd())

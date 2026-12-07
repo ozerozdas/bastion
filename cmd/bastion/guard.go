@@ -1,0 +1,213 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/ozerozdas/bastion/internal/guard"
+	"github.com/ozerozdas/bastion/internal/malwaredb"
+)
+
+// newGuardCmd is the install-time guard (#206). Milestone M0 ships the
+// read-only inventory; the package-manager shim arrives in a later change.
+func newGuardCmd(opts *rootOptions) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "guard",
+		Short: "Inspect the installed extension and MCP inventory",
+		Long: "Report what is installed on this machine and match it against the local\n" +
+			"malware index. The guard makes no network call of its own and never executes\n" +
+			"what it reads.",
+	}
+	cmd.AddCommand(newGuardInventoryCmd(opts))
+	return cmd
+}
+
+// newGuardInventoryCmd lists the VS Code-family extensions and the MCP servers
+// configured on this machine, each with its malware-index match.
+func newGuardInventoryCmd(opts *rootOptions) *cobra.Command {
+	var (
+		format         string
+		extensionsRoot string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "inventory",
+		Short: "List installed editor extensions and MCP servers",
+		Long: "List the enabled VS Code-family extensions and the configured MCP servers,\n" +
+			"each matched against the local malware index. The report is read-only: it\n" +
+			"never executes an extension or an MCP command, and env values are never read.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if format != "json" && format != "table" {
+				return fmt.Errorf("guard inventory: unknown format %q (want json or table)", format)
+			}
+			deps, err := newGuardInventoryDeps(opts, extensionsRoot)
+			if err != nil {
+				return err
+			}
+			report, err := runGuardInventory(cmd.Context(), deps)
+			if err != nil {
+				return err
+			}
+			if format == "json" {
+				return writeGuardInventoryJSON(cmd.OutOrStdout(), report)
+			}
+			return writeGuardInventoryTable(cmd.OutOrStdout(), report)
+		},
+	}
+
+	cmd.Flags().StringVar(&format, "format", "table", "output format: table or json")
+	cmd.Flags().StringVar(&extensionsRoot, "extensions-root", "",
+		"VS Code-family extensions directory (default: <home>/.vscode/extensions)")
+	return cmd
+}
+
+// guardInventoryDeps is everything the inventory reads. Tests point it at a
+// fixture home and a fake matcher instead of the real machine.
+type guardInventoryDeps struct {
+	extensionsRoot string
+	mcpPaths       []string
+	matcher        guard.Matcher
+	index          malwaredb.Status
+}
+
+// newGuardInventoryDeps resolves the default paths and wires the malware-index
+// service. It performs no I/O beyond reading the stored setting and the cached
+// index metadata; nothing is downloaded.
+func newGuardInventoryDeps(opts *rootOptions, extensionsRoot string) (guardInventoryDeps, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return guardInventoryDeps{}, fmt.Errorf("guard inventory: resolve home directory: %w", err)
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return guardInventoryDeps{}, fmt.Errorf("guard inventory: resolve config directory: %w", err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return guardInventoryDeps{}, fmt.Errorf("guard inventory: resolve working directory: %w", err)
+	}
+	if extensionsRoot == "" {
+		extensionsRoot = filepath.Join(home, ".vscode", "extensions")
+	}
+
+	service := newMalwareIndexService(opts.paths)
+	return guardInventoryDeps{
+		extensionsRoot: extensionsRoot,
+		mcpPaths:       guardMCPPaths(home, configDir, cwd),
+		matcher:        service,
+		index:          service.Snapshot(),
+	}, nil
+}
+
+// guardMCPPaths returns the MCP client configs the inventory reads, in report
+// order. Claude Desktop's config lives under os.UserConfigDir on every platform
+// the design note names (macOS Application Support, Linux ~/.config, Windows
+// %APPDATA%), so no per-OS switch is needed.
+func guardMCPPaths(home, configDir, cwd string) []string {
+	paths := make([]string, 0, 4)
+	if configDir != "" {
+		paths = append(paths, filepath.Join(configDir, "Claude", "claude_desktop_config.json"))
+	}
+	if cwd != "" {
+		paths = append(paths, filepath.Join(cwd, ".mcp.json"))
+	}
+	if home != "" {
+		paths = append(paths,
+			filepath.Join(home, ".cursor", "mcp.json"),
+			filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"),
+		)
+	}
+	return paths
+}
+
+// runGuardInventory reads the inventory and matches every resolved entry
+// against the index. It never touches the network.
+func runGuardInventory(ctx context.Context, deps guardInventoryDeps) (guard.InventoryReport, error) {
+	entries := guard.ReadEditors(deps.extensionsRoot)
+	entries = append(entries, guard.ReadMCPServers(deps.mcpPaths)...)
+
+	records, err := guard.MatchInventory(ctx, deps.matcher, entries)
+	if err != nil {
+		return guard.InventoryReport{}, fmt.Errorf("guard inventory: %w", err)
+	}
+
+	report := guard.InventoryReport{
+		ExtensionsRoot: deps.extensionsRoot,
+		IndexEnabled:   deps.index.Enabled,
+		Entries:        records,
+	}
+	if !deps.index.BuiltAt.IsZero() {
+		report.IndexBuiltAt = deps.index.BuiltAt.UTC().Format(time.RFC3339)
+	}
+	return report, nil
+}
+
+// writeGuardInventoryJSON prints the report as indented JSON for scripting.
+func writeGuardInventoryJSON(w io.Writer, report guard.InventoryReport) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(report); err != nil {
+		return fmt.Errorf("write guard inventory: %w", err)
+	}
+	return nil
+}
+
+// writeGuardInventoryTable prints the report as one table after a short index
+// and extensions-root header.
+func writeGuardInventoryTable(w io.Writer, report guard.InventoryReport) error {
+	indexLine := "malware index: off (entries cannot be matched)"
+	switch {
+	case report.IndexEnabled && report.IndexBuiltAt != "":
+		indexLine = "malware index: on, built " + report.IndexBuiltAt
+	case report.IndexEnabled:
+		indexLine = "malware index: on, no cached index (entries are unchecked)"
+	}
+	if _, err := fmt.Fprintf(w, "%s\nextensions: %s\n\n", indexLine, report.ExtensionsRoot); err != nil {
+		return fmt.Errorf("write guard inventory: %w", err)
+	}
+
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	if _, err := fmt.Fprintln(table, "KIND\tNAME\tVERSION\tSTATUS\tSOURCE"); err != nil {
+		return fmt.Errorf("write guard inventory: %w", err)
+	}
+	for _, record := range report.Entries {
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n",
+			record.Kind, record.Name, record.Version, inventoryStatus(record), record.Source); err != nil {
+			return fmt.Errorf("write guard inventory: %w", err)
+		}
+	}
+	if err := table.Flush(); err != nil {
+		return fmt.Errorf("write guard inventory: %w", err)
+	}
+	return nil
+}
+
+// inventoryStatus renders the index result of one inventory row: the advisory
+// ids, "clean", "unchecked" when the index was unavailable, or the reason the
+// entry could not be resolved.
+func inventoryStatus(record guard.InventoryRecord) string {
+	if record.Unresolved != "" {
+		return "unresolved (" + record.Unresolved + ")"
+	}
+	if len(record.Matches) > 0 {
+		ids := make([]string, 0, len(record.Matches))
+		for _, match := range record.Matches {
+			ids = append(ids, match.ID)
+		}
+		return strings.Join(ids, ", ")
+	}
+	if record.Checked {
+		return "clean"
+	}
+	return "unchecked"
+}
