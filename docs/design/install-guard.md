@@ -1,6 +1,6 @@
 # Design note: install-time guard against malicious packages
 
-Status: proposal (open for comment) · Issue: #206 · Predecessor: ADR-008 (local malware index, #203)
+Status: accepted (answers agreed in #206) · Issue: #206 · Predecessor: ADR-008 (local malware index, #203)
 
 This note decides the *shape* of the install-time guard, not its code. It assumes the
 local malware index from ADR-008 exists and is opt-in, and reuses it as the matching
@@ -11,9 +11,11 @@ engine. Nothing here adds an outbound network call that is not already documente
 Ship **`bastion guard <pm> <args…>`**, a package-manager **shim** that (1) runs a
 read-only static pass over the manifest in front of you, (2) matches the requested
 packages and the machine's extension/MCP inventory against the local malware index,
-and (3) either prints a verdict or execs the real package manager. Fail **open** by
-default (warn + proceed), with `--strict` to fail closed. Extension and MCP-server
-inventory is a read-only report the shim and `bastion serve` both expose.
+and (3) either prints a verdict or execs the real package manager. Fail **open**
+interactively (warn + proceed) and **closed** in CI / `bastion`'s GitHub Action by
+default; `--strict` fails closed anywhere, and a known-malware **match always fails
+closed** even on a stale index. Extension and MCP-server inventory is a read-only
+report the shim and `bastion serve` both expose.
 
 ## Mechanism
 
@@ -49,7 +51,11 @@ and `version`:
 | Editor | Path |
 |---|---|
 | VS Code | macOS `~/.vscode/extensions` · Linux `~/.vscode/extensions` · Windows `%USERPROFILE%\.vscode\extensions` |
-| Cursor / Windsurf / other Code forks | `<same base>/extensions` (`~/.cursor`, `~/.windsurf`, …) — one configurable root, defaulting to VS Code |
+| Cursor / Windsurf / VSCodium (Code forks) | `<same base>/extensions` (`~/.cursor`, `~/.windsurf`, `~/.vscode-oss`, …) — one configurable root, defaulting to VS Code |
+
+Scope is **VS Code and its forks only** (Cursor, Windsurf, VSCodium); JetBrains and
+other editors have no feed data, so they are out of scope — a data gap, not an
+inventory gap.
 
 Extensions match the `vscode` (Marketplace) and `vscode:open-vsx.org` ecosystems the
 dataset already carries. The publisher/name/version from `package.json` maps directly
@@ -64,12 +70,13 @@ onto those records.
 | Cursor | `~/.cursor/mcp.json` |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` |
 
-Only the `command` and `args` are read to recover *what is executed* — the `npx -y
-<pkg>` / `uvx <pkg>` package name, or a Go binary path; `env` values (tokens, keys)
-are never read, printed or matched. The recovered package is then matched against the
-`npm`/`PyPI`/`Go` ecosystems. The OSSF dataset has **no dedicated MCP ecosystem
-today**, so MCP coverage is indirect (resolve tool → underlying package); see Open
-questions.
+Only the `command` and `args` are read to recover *what is executed*; `env` values
+(tokens, keys) are never read, printed or matched. Resolution is **exact only**:
+`npx`/`bunx` resolve to the `npm` ecosystem and `uvx`/`pipx run` to `PyPI`, with a
+pinned version when one is present. Any other command — a bare binary, a shell
+wrapper, a Go module path — is listed as **unresolved**, never guessed: a wrong
+mapping is worse than a visible gap. The OSSF dataset has **no dedicated MCP
+ecosystem today**, so MCP coverage is indirect (resolve tool → underlying package).
 
 ## Data source and network calls
 
@@ -88,19 +95,28 @@ ADRs note they simply lack an inventory source, which this guard supplies.
 
 ## Fail-open vs fail-closed
 
-- **Default: fail open (warn + proceed).** A local guard that hard-blocks `npm
-  install` because a feed failed would be intolerable day-to-day and would get
-  uninstalled. A missing/stale index yields a warning ("could not check") and the
-  install proceeds. This matches the existing scanner philosophy: a network error
-  never fails a scan.
-- **`--strict`: fail closed.** For CI, air-gapped review, or the cautious: a match,
-  a missing index, or a feed older than the configured threshold aborts with a
-  non-zero exit before the package manager runs.
-- **`--allow-stale <duration>` / `--offline`:** control how old an index may be
-  before it counts as "stale" (default e.g. 7 days), and suppress the refresh so the
-  guard never touches the network.
-- **`--no-guard`:** run the package manager unguarded (escape hatch, and what scripts
-  that call `bastion guard` through a hook can use).
+- **Interactive default: fail open (warn + proceed).** A local guard that
+  hard-blocks `npm install` because a feed failed would be intolerable day-to-day
+  and would get uninstalled. A missing/stale index yields a warning ("could not
+  check") and the install proceeds. This matches the existing scanner philosophy: a
+  network error never fails a scan.
+- **A match always fails closed**, even on a stale index. An old index still proves
+  a package is malicious; it just cannot prove a package is clean. A known match
+  aborts with a non-zero exit before the package manager runs, whatever the
+  staleness or the fail-open default.
+- **CI default: fail closed.** The GitHub Action and any CI wrapper default to
+  fail-closed; the interactive shell stays fail-open. CI is where a stale or missing
+  index should block. An explicit `strict: false` input opts a CI invocation back
+  out.
+- **`--strict`: fail closed anywhere.** For air-gapped review or the cautious: a
+  match, a missing index, or a feed older than the configured threshold aborts with
+  a non-zero exit before the package manager runs.
+- **`--allow-stale <duration>` (default 7 days) / `--offline`:** control how old an
+  index may be before a *miss* counts as "stale", and suppress the refresh so the
+  guard never touches the network. Staleness changes only how a miss is treated,
+  never a match.
+- **`--no-guard`:** run the package manager unguarded (escape hatch, and what
+  scripts that call `bastion guard` through a hook can use).
 
 Consent follows the existing convention: the guard reads the same
 `malware-index-settings.json` (missing/unreadable → **off**, fail closed) and
@@ -119,19 +135,15 @@ stored state.
   unless `--strict`.
 - No per-ecosystem package-manager plugin packaging in v1 (one shim, all ecosystems).
 
-## Open questions (for the comment thread)
+## Answers (agreed in #206, 2026-12-07)
 
-1. **MCP resolution:** should the guard resolve only `npx`/`uvx` package names, or
-   also map arbitrary `command` binaries back to a package (Go module path from a
-   binary, PyPI from a script shebang)? The latter is heuristic; the former is exact.
-2. **Extension scope:** VS Code + Code forks only for v1, or also JetBrains/other
-   editors? The dataset only carries VS Code / Open VSX ecosystems, so other editors
-   are a data gap, not an inventory gap.
-3. **`--strict` default in CI:** should the GitHub Action / CI path default to
-   fail-closed while the interactive default stays fail-open?
-4. **Staleness threshold:** is 7 days the right default, and should a *match* always
-   fail closed even when the index is stale (an old index still proves malice, it
-   just may not prove absence)?
-5. **Static-pass depth:** how far the pre-install static pass should go in v1
-   (hooks + registry-override `.npmrc` + git/tarball deps is the proposal; a general
-   manifest linter is not).
+1. **MCP resolution:** exact only — `npx`/`bunx` (npm) and `uvx`/`pipx run` (PyPI),
+   with a pinned version when present. Everything else is "unresolved".
+2. **Extension scope:** VS Code and its forks (Cursor, Windsurf, VSCodium) only;
+   other editors are out of scope until the data exists.
+3. **CI `--strict` default:** the GitHub Action / CI path defaults to fail-closed,
+   the interactive shell stays fail-open, and `strict: false` opts out.
+4. **Staleness:** 7-day default; a match always fails closed even on a stale index;
+   staleness only changes how a miss is treated.
+5. **Static-pass depth:** install hooks, `.npmrc` registry overrides, and
+   git/tarball dependencies — no general manifest linting in v1.
