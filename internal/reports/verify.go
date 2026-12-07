@@ -297,6 +297,20 @@ func (s *Service) attachVerifications(ctx context.Context, asset sqlcdb.Asset, p
 	for _, row := range rows {
 		index, ok := byKey[stepKey(row.Ecosystem, row.Package, row.Target)]
 		if !ok {
+			// The step is gone from the plan (its findings closed elsewhere, or
+			// the target changed), so the verification can never land again.
+			// Drop it, or a re-verify of a later step with the same key would
+			// start from a stale row.
+			if err := sqlcdb.New(s.db).DeleteFixPlanVerification(ctx, sqlcdb.DeleteFixPlanVerificationParams{
+				AssetID:   asset.ID,
+				Ecosystem: row.Ecosystem,
+				Package:   row.Package,
+				Target:    row.Target,
+			}); err != nil {
+				slog.Warn("could not delete an orphaned fix plan verification",
+					"asset", asset.ID, "ecosystem", row.Ecosystem,
+					"package", row.Package, "target", row.Target, "error", err)
+			}
 			continue
 		}
 		verification := fixplan.Verification{

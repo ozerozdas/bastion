@@ -436,6 +436,58 @@ func TestFixPlanReadsVerificationCounts(t *testing.T) {
 	}
 }
 
+// TestFixPlanDropsOrphanedVerification proves a stored verification whose step
+// is no longer in the plan is deleted on read, so it cannot shadow a later step.
+func TestFixPlanDropsOrphanedVerification(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	asset := seedAsset(t, db, findings.AssetKindRepo, "acme/app", "acme/app")
+
+	lodash := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.0", "4.17.21", findings.SeverityCritical)
+	baseID := seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(10), lodash)
+
+	branchScan, err := sqlcdb.New(db).CreateScan(ctx, sqlcdb.CreateScanParams{
+		AssetID:     asset.ID,
+		Status:      "queued",
+		Trigger:     store.ScanTriggerVerify,
+		RefOverride: sql.NullString{String: "head-sha", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("CreateScan: %v", err)
+	}
+	// A verification for a package the plan no longer lists.
+	if err := sqlcdb.New(db).UpsertFixPlanVerification(ctx, sqlcdb.UpsertFixPlanVerificationParams{
+		AssetID:              asset.ID,
+		Ecosystem:            "npm",
+		Package:              "gone",
+		Target:               "1.0.0",
+		PullNumber:           7,
+		HeadSha:              "head-sha",
+		BaseScanID:           baseID,
+		ScanID:               branchScan.ID,
+		PromisedFingerprints: "[]",
+		CreatedAt:            at(11).UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("UpsertFixPlanVerification: %v", err)
+	}
+
+	service, err := reports.NewService(db)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if _, err := service.FixPlan(ctx, asset.ID); err != nil {
+		t.Fatalf("FixPlan: %v", err)
+	}
+
+	records, err := sqlcdb.New(db).ListFixPlanVerifications(ctx, asset.ID)
+	if err != nil {
+		t.Fatalf("ListFixPlanVerifications: %v", err)
+	}
+	if len(records) != 0 {
+		t.Errorf("recorded verifications = %+v, want the orphaned one deleted", records)
+	}
+}
+
 // stepFor returns the plan step of one package.
 func stepFor(t *testing.T, plan fixplan.Plan, pkg string) fixplan.Step {
 	t.Helper()
