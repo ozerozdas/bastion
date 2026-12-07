@@ -743,9 +743,19 @@ func resolveManagedProject(m manager, dir, command string, ambiguous bool, reaso
 	}
 	pins, locked := readManagerPins(m, dir)
 	res = projectResolution(command, manifest, pins)
-	if !locked && len(manifestDependencies(manifest)) > 0 {
-		res.Unresolved = append(res.Unresolved, "the "+m.name+
-			" lockfile is missing or unreadable, so transitive dependencies are not checked")
+	deps := manifestDependencies(manifest)
+	// A lockfile that parses but pins nothing cannot vouch for a manifest
+	// that names dependencies: either the file is a stub or its format moved
+	// again, and treating it as authoritative would report a clean pass over
+	// an invisible transitive set.
+	if !locked || (len(pins) == 0 && len(deps) > 0) {
+		reason := "the " + m.name +
+			" lockfile is missing or unreadable, so transitive dependencies are not checked"
+		if locked {
+			reason = "the " + m.name +
+				" lockfile pins no packages, so transitive dependencies are not checked"
+		}
+		res.Unresolved = append(res.Unresolved, reason)
 		res.Incomplete = true
 	}
 	if ambiguous {
