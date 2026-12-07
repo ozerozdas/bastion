@@ -64,8 +64,9 @@ Each rule needs `id`, `message`, `severity`, `languages` and a pattern key
 
 ### Trivy check packs
 
-A Trivy pack holds Rego checks. Each file must declare a package inside
-`user.<pack-name>` (or below it) and a METADATA block whose `custom.id` is set:
+A Trivy pack holds Rego checks. Each file must declare the package exactly
+`user.<pack-name>` (no sub-packages) and a METADATA block whose `custom.id` is
+set:
 
 ```rego
 # METADATA
@@ -96,14 +97,25 @@ deny[res] {
   provenance only and is not part of the fingerprint.
 - Packs apply to filesystem and repository scans only. Image scans keep using
   Trivy's built-in checks, because an image has no local config tree.
+- A `schemas:` annotation may only name a schema Trivy ships (`dockerfile`,
+  `kubernetes`, `cloud`, `rbac`, `terraform-raw`, ...) or a `<name>.json` file
+  in the pack directory. Trivy builds one schema set for the whole scan and
+  aborts on an unknown name, so one bad reference would fail every check.
 
 ### Validation
 
-A pack that fails validation (bad name, unreadable or invalid file, wrong
-package, missing or colliding rule id) is skipped with a warning naming the pack
-and the offending file. The other packs, the bundled rules and every other
-scanner still run. Rule packs are read from disk only: they add no network
-calls.
+A pack that fails validation (bad name, unreadable or invalid file, package
+other than exactly `user.<pack-name>`, missing or colliding rule id,
+unresolvable schema, forbidden builtin) is skipped with a warning naming the
+pack, the offending file and the reason. The other packs, the bundled rules and
+every other scanner still run.
+
+Packs are validated to contain no network or environment builtins: a check that
+calls `http.send`, `opa.runtime()`, `net.lookup_ip_addr` or any other
+nondeterministic builtin (`time.now_ns` excepted) is rejected. This is a
+guardrail, not a sandbox: a pack that passes validation still executes as the
+user running bastion, exactly like Trivy itself. Only install packs you trust,
+and review them before you do.
 
 ## Environment variables
 

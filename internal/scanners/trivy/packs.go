@@ -1,6 +1,7 @@
 package trivy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,9 @@ import (
 	"sync"
 
 	"github.com/aquasecurity/trivy/pkg/iac/rego"
+	"github.com/aquasecurity/trivy/pkg/iac/rego/schemas"
+	"github.com/aquasecurity/trivy/pkg/iac/types"
+	"github.com/open-policy-agent/opa/v1/ast"
 )
 
 const (
@@ -20,7 +24,7 @@ const (
 
 	// userNamespace is the Rego namespace user check packs live under. Trivy
 	// only evaluates the namespaces named by --check-namespaces, so a pack's
-	// package must be user.<pack> (or below it) to run.
+	// package must be exactly user.<pack> to run.
 	userNamespace = "user"
 
 	// maxCheckFileBytes caps one Rego check file. It matches the Opengrep rule
@@ -32,6 +36,18 @@ const (
 // finding's rule_pack, part of a warning and part of the Rego package, so it
 // stays to safe characters.
 var packNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// schemaNameRE is the accepted name of a pack-local JSON schema. It must be a
+// single path element: a schema reference comes from the check file and must
+// never reach outside the pack directory.
+var schemaNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+
+// allowedNondeterministicBuiltins are the nondeterministic builtins a check may
+// still call. time.now_ns only reads the clock, so it cannot reach the network
+// or the process environment; every other nondeterministic builtin can.
+var allowedNondeterministicBuiltins = map[string]bool{
+	"time.now_ns": true,
+}
 
 // checkPack is one validated user Rego pack. namespace is the package prefix
 // its checks must declare; ids holds every check id it contributes, so a
@@ -200,7 +216,7 @@ func loadCheckPack(name, dir string, claimed map[string]string) (checkPack, []st
 			problems = append(problems, fmt.Sprintf("%s: %v", file, err))
 			continue
 		}
-		ids, err := validateCheckFile(pack.namespace, data)
+		ids, err := validateCheckFile(pack.namespace, dir, data)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", file, err))
 			continue
@@ -227,16 +243,28 @@ func loadCheckPack(name, dir string, claimed map[string]string) (checkPack, []st
 	return pack, nil
 }
 
-// isCheckFile reports whether a pack directory entry is a Rego check file.
+// isCheckFile reports whether a pack directory entry is a Rego check file. It
+// mirrors Trivy's own loader exactly: the ".rego" suffix is case-sensitive,
+// "_test.rego" files are test data Trivy skips, and dotfiles are ignored. A
+// file Trivy ignores must not be validated either: doing so would warn about
+// checks that never run and would let a dotfile reserve an id.
 func isCheckFile(name string) bool {
-	return strings.EqualFold(filepath.Ext(name), ".rego")
+	if !strings.HasSuffix(name, ".rego") || strings.HasSuffix(name, "_test.rego") {
+		return false
+	}
+	return !strings.HasPrefix(name, ".")
 }
 
 // validateCheckFile parses one Rego file and returns the check id its METADATA
-// declares. The package must sit in the pack's namespace, so two packs cannot
-// claim one another's files and Trivy's --check-namespaces user actually
+// declares. The package must be exactly the pack's namespace, so two packs
+// cannot claim one another's files, a sub-package cannot add rules Trivy
+// attributes to another namespace, and Trivy's --check-namespaces user actually
 // selects it.
-func validateCheckFile(namespace string, data []byte) ([]string, error) {
+//
+// The file is also checked for anything that would abort the whole scan or let
+// a check escape it: a schema reference Trivy cannot resolve, and a builtin
+// that reaches the network or the process environment.
+func validateCheckFile(namespace, dir string, data []byte) ([]string, error) {
 	module, err := rego.ParseRegoModule("check.rego", string(data))
 	if err != nil {
 		return nil, fmt.Errorf("invalid Rego: %w", err)
@@ -247,8 +275,14 @@ func validateCheckFile(namespace string, data []byte) ([]string, error) {
 	// OPA's package ref string carries the data root; Trivy's own loader
 	// strips it before comparing namespaces.
 	pkg := strings.TrimPrefix(module.Package.Path.String(), "data.")
-	if pkg != namespace && !strings.HasPrefix(pkg, namespace+".") {
-		return nil, fmt.Errorf("package %q must be %s or below it", pkg, namespace)
+	if pkg != namespace {
+		return nil, fmt.Errorf("package %q must be exactly %s", pkg, namespace)
+	}
+	if err := validateSchemas(module, dir); err != nil {
+		return nil, err
+	}
+	if err := validateBuiltins(module); err != nil {
+		return nil, err
 	}
 	metadata, err := rego.MetadataFromAnnotations(module)
 	if err != nil {
@@ -267,6 +301,92 @@ func validateCheckFile(namespace string, data []byte) ([]string, error) {
 		return nil, errors.New(`has no METADATA with a custom id ("N/A")`)
 	}
 	return []string{id}, nil
+}
+
+// validateSchemas rejects a check whose METADATA references a schema Trivy
+// cannot resolve. Trivy builds one schema set for the whole scan and aborts on
+// an unknown name ("could not find schema"), so one bad reference would fail
+// every check, not just this one.
+//
+// A name is accepted when Trivy ships it (schemas.SchemaMap), when it is the
+// backwards-compatible "input" alias, or when "<name>.json" sits in the pack
+// directory, which is where Trivy's loader looks because the pack directory is
+// its config-check path.
+func validateSchemas(module *ast.Module, dir string) error {
+	for _, annotation := range module.Annotations {
+		for _, annotationSchema := range annotation.Schemas {
+			name, err := annotationSchema.Schema.Ptr()
+			if err != nil || name == "" || name == "input" {
+				// Trivy ignores a non-string or missing name; there is
+				// nothing to resolve.
+				continue
+			}
+			if isBuiltinSchema(name) {
+				continue
+			}
+			if !schemaNameRE.MatchString(name) {
+				return fmt.Errorf("references schema %q: the name must be a plain file name", name)
+			}
+			path := filepath.Join(dir, name+".json")
+			info, err := os.Lstat(path) //nolint:gosec // name is one path element (schemaNameRE) inside the user's pack directory.
+			if err != nil || !info.Mode().IsRegular() {
+				return fmt.Errorf("references schema %q, which is neither a Trivy built-in schema nor a regular %s.json in the pack", name, name)
+			}
+			// Trivy parses the schema and aborts the scan on malformed JSON.
+			data, err := os.ReadFile(path) //nolint:gosec // name is one path element (schemaNameRE) inside the user's pack directory.
+			if err != nil {
+				return fmt.Errorf("read schema %q: %w", name, err)
+			}
+			if !json.Valid(data) {
+				return fmt.Errorf("schema %q (%s.json) is not valid JSON", name, name)
+			}
+		}
+	}
+	return nil
+}
+
+// isBuiltinSchema reports whether name is one of the schemas Trivy embeds.
+func isBuiltinSchema(name string) bool {
+	_, ok := schemas.SchemaMap[types.Source(name)]
+	return ok
+}
+
+// validateBuiltins rejects a check that calls a nondeterministic builtin.
+// Packs run with OPA's full capabilities: http.send makes network requests and
+// opa.runtime() returns the whole process environment, so a rule pack would
+// otherwise be able to read secrets or call out during a scan. Every builtin
+// OPA marks nondeterministic can reach process state, except time.now_ns,
+// which only reads the clock.
+func validateBuiltins(module *ast.Module) error {
+	var forbidden string
+	check := func(operator *ast.Term) {
+		if forbidden != "" || operator == nil {
+			return
+		}
+		name := operator.String()
+		builtin, ok := ast.BuiltinMap[name]
+		if ok && builtin.Nondeterministic && !allowedNondeterministicBuiltins[name] {
+			forbidden = name
+		}
+	}
+	// A call is either a whole expression (`http.send(x)`) or a term nested
+	// in one (`res := http.send(x)`); look at both.
+	ast.WalkExprs(module, func(expr *ast.Expr) bool {
+		if expr.IsCall() {
+			check(ast.NewTerm(expr.Operator()))
+		}
+		return forbidden != ""
+	})
+	ast.WalkTerms(module, func(term *ast.Term) bool {
+		if call, ok := term.Value.(ast.Call); ok && len(call) > 0 {
+			check(call[0])
+		}
+		return forbidden != ""
+	})
+	if forbidden == "" {
+		return nil
+	}
+	return fmt.Errorf("calls built-in %q, which rule packs may not use: it can read the network or process environment", forbidden)
 }
 
 // builtinCheckIDs collects every check id Trivy's embedded policies declare:
@@ -316,9 +436,9 @@ func packNamespaces(packs []checkPack) map[string]string {
 }
 
 // packForNamespace attributes a result namespace to a pack by longest
-// namespace prefix: a package may sit below user.<pack>, and a longer pack name
-// ("team.alpha") must win over a shorter one ("team"). A built-in namespace
-// matches nothing.
+// namespace prefix. Packs must declare exactly their namespace, but a longer
+// pack name ("team.alpha") must still win over a shorter one ("team"), and a
+// built-in namespace matches nothing.
 func packForNamespace(namespaces map[string]string, namespace string) string {
 	namespace = strings.TrimSpace(namespace)
 	if namespace == "" {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ozerozdas/bastion/internal/scanners"
 	"github.com/ozerozdas/bastion/internal/sources"
@@ -76,7 +77,7 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, opts scanners
 
 	raw, err := s.scan(ctx, ws, opts, packs)
 	if err != nil {
-		return nil, fmt.Errorf("trivy: scan: %w", err)
+		return nil, scanError(err, packs)
 	}
 	return &scanners.RawResult{
 		Scanner:      s.Name(),
@@ -88,6 +89,21 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, opts scanners
 		Data:     packNamespaces(packs),
 		Warnings: warnings,
 	}, nil
+}
+
+// scanError wraps a failed scan. A pack Trivy cannot load aborts the whole
+// scan, and Trivy's own error does not name the file, so the loaded packs are
+// named here: the user needs to know where to look.
+func scanError(err error, packs []checkPack) error {
+	if len(packs) == 0 {
+		return fmt.Errorf("trivy: scan: %w", err)
+	}
+	names := make([]string, len(packs))
+	for i, pack := range packs {
+		names[i] = fmt.Sprintf("%q", pack.name)
+	}
+	return fmt.Errorf("trivy: scan with rule packs %s loaded, one may be at fault: %w",
+		strings.Join(names, ", "), err)
 }
 
 // scan dispatches on the workspace: an image has no directory.
