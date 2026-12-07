@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/ozerozdas/bastion/internal/guard"
 	"log/slog"
 	"os"
 
@@ -23,13 +24,22 @@ func main() {
 }
 
 // exitCode maps a command error onto the process status: 2 when a --fail-on
-// threshold was breached, so CI can tell findings from a broken scan, and 1
-// for every other error.
+// threshold was breached, so CI can tell findings from a broken scan, 3 when
+// the install-time guard blocked a package manager, and 1 for every other
+// error.
 func exitCode(err error) int {
-	if errors.Is(err, errFailOn) {
+	switch {
+	case errors.Is(err, errFailOn):
 		return 2
+	case errors.Is(err, errGuardBlock):
+		return 3
+	default:
+		var pmExit *guard.ExitError
+		if errors.As(err, &pmExit) {
+			return pmExit.Code
+		}
+		return 1
 	}
-	return 1
 }
 
 // rootOptions holds the process configuration shared by every subcommand. The
@@ -42,13 +52,22 @@ type rootOptions struct {
 	logLevel  string
 
 	paths app.Paths
+
+	// guardNPMDeps overrides the npm shim's dependency wiring in tests. A nil
+	// value uses newGuardNPMDeps.
+	guardNPMDeps func(*rootOptions, guardShimOptions) (guardNPMDeps, error)
 }
 
 func newRootCmd() *cobra.Command {
+	return newRootCmdWithOptions(&rootOptions{})
+}
+
+// newRootCmdWithOptions builds the command tree around opts, so a test can
+// inject the npm shim's dependencies without touching the real machine.
+func newRootCmdWithOptions(opts *rootOptions) *cobra.Command {
 	// Run every ancestor's PersistentPreRunE, so logging setup (ADR-001)
 	// cannot be skipped by a subcommand that defines its own hook.
 	cobra.EnableTraverseRunHooks = true
-	opts := &rootOptions{}
 
 	// `bastion` with no subcommand runs the local server (§3: "serve (default)").
 	serveOpts := &serveOptions{}

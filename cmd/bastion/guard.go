@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -17,17 +18,23 @@ import (
 	"github.com/ozerozdas/bastion/internal/malwaredb"
 )
 
-// newGuardCmd is the install-time guard (#206). Milestone M0 ships the
-// read-only inventory; the package-manager shim arrives in a later change.
+// errGuardBlock reports a verdict that blocked a package install. main maps it
+// to exit code 3, separate from the --fail-on threshold's code 2.
+var errGuardBlock = guard.ErrBlocked
+
+// newGuardCmd is the install-time guard (#206). Milestone M0 shipped the
+// read-only inventory; M1 adds the npm shim with the static pass, the match and
+// the fail policy.
 func newGuardCmd(opts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "guard",
-		Short: "Inspect the installed extension and MCP inventory",
+		Short: "Inspect the installed inventory and guard package installs",
 		Long: "Report what is installed on this machine and match it against the local\n" +
-			"malware index. The guard makes no network call of its own and never executes\n" +
-			"what it reads.",
+			"malware index, or run a package manager behind the guard. The guard makes no\n" +
+			"network call of its own and never executes what it reads.",
 	}
 	cmd.AddCommand(newGuardInventoryCmd(opts))
+	cmd.AddCommand(newGuardNPMCmd(opts))
 	return cmd
 }
 
@@ -70,6 +77,352 @@ func newGuardInventoryCmd(opts *rootOptions) *cobra.Command {
 	cmd.Flags().StringVar(&extensionsRoot, "extensions-root", "",
 		"read one extensions directory, labelled \"custom\" (default: VS Code, Cursor, Windsurf and VSCodium under <home>)")
 	return cmd
+}
+
+// newGuardNPMCmd runs npm behind the guard. The guard's own flags come before
+// the npm command, so every argument after it is forwarded unchanged: npm has
+// its own --offline, and a flag this shim stripped there would change what npm
+// does.
+func newGuardNPMCmd(opts *rootOptions) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:                "npm [args...]",
+		Short:              "Run npm behind the install-time guard",
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		Long: "Check what an npm invocation would install, then run npm with the original\n" +
+			"arguments.\n\n" +
+			"The static pass reports install hooks, a project .npmrc that overrides the\n" +
+			"registry or re-enables scripts, and git/tarball dependencies. The requested\n" +
+			"packages and the machine's resolved extension/MCP inventory are matched\n" +
+			"against the local malware index (install/i/add, and package.json plus\n" +
+			"package-lock.json for a bare install or ci).\n\n" +
+			"Guard flags must come before the npm command:\n" +
+			"  --strict             fail closed on a missing or stale index\n" +
+			"  --allow-stale <dur>  staleness threshold for a miss (default 168h)\n" +
+			"  --offline            never trigger the background index refresh\n" +
+			"  --no-guard           run npm unguarded (escape hatch)\n" +
+			"  --check              print the verdict and exit without running npm\n" +
+			"  --format table|json  verdict format for --check (default table)\n\n" +
+			"A known malware match always blocks, even on a stale index. Without a match,\n" +
+			"a missing or stale index warns and proceeds interactively; --strict or CI\n" +
+			"fails closed instead. A block exits 3 and never runs npm.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			globalArgs, changed, err := stripGlobalFlags(opts, args)
+			if err != nil {
+				return err
+			}
+			// The root hook ran before this subcommand's flags existed: cobra
+			// never parsed them because npm disables flag parsing. Resolve the
+			// paths and install the logger again with what the user wrote.
+			if changed {
+				if err := opts.persistentPreRunE(cmd, nil); err != nil {
+					return err
+				}
+			}
+			shim, forwarded, help, err := parseGuardShimArgs(globalArgs)
+			if err != nil {
+				return err
+			}
+			if help {
+				return cmd.Help()
+			}
+			depsFn := newGuardNPMDeps
+			if opts.guardNPMDeps != nil {
+				depsFn = opts.guardNPMDeps
+			}
+			deps, err := depsFn(opts, shim)
+			if err != nil {
+				return err
+			}
+			deps.out = cmd.OutOrStdout()
+			deps.errOut = cmd.ErrOrStderr()
+			return runGuardNPM(cmd.Context(), deps, shim, forwarded)
+		},
+	}
+	return cmd
+}
+
+// guardShimOptions are the per-invocation shim flags. None is stored state.
+type guardShimOptions struct {
+	strict     bool
+	staleAfter time.Duration
+	offline    bool
+	noGuard    bool
+	check      bool
+	format     string
+}
+
+// defaultGuardShimOptions is the interactive default: seven-day staleness,
+// fail-open, table output.
+func defaultGuardShimOptions() guardShimOptions {
+	return guardShimOptions{
+		staleAfter: guard.DefaultStaleAfter,
+		format:     guard.FormatTable,
+	}
+}
+
+// stripGlobalFlags removes bastion's persistent flags from the shim-prefix
+// arguments and applies them to opts. The npm subcommand disables flag
+// parsing, so cobra never consumes those flags: they arrive here either
+// before `guard npm` or between `npm` and the npm command. They must not reach
+// npm, which has no --data-dir.
+//
+// Only the shim prefix is read. It ends at the first non-flag argument,
+// "--", a help flag, or an option the shim does not know; everything from
+// there on is npm's and is forwarded untouched, so `npm install --data-dir D`
+// still means npm's own flag.
+func stripGlobalFlags(opts *rootOptions, args []string) (forwarded []string, changed bool, err error) {
+	forwarded = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || arg == "-h" || arg == "--help" ||
+			arg == "-" || !strings.HasPrefix(arg, "-") {
+			return append(forwarded, args[i:]...), changed, nil
+		}
+
+		name, value, inline := strings.Cut(arg, "=")
+		var target *string
+		switch name {
+		case "--data-dir":
+			target = &opts.dataDir
+		case "--cache-dir":
+			target = &opts.cacheDir
+		case "--log-format":
+			target = &opts.logFormat
+		case "--log-level":
+			target = &opts.logLevel
+		}
+		if target != nil {
+			if !inline {
+				if i+1 >= len(args) {
+					return nil, false, fmt.Errorf("guard npm: %s needs a value", name)
+				}
+				value = args[i+1]
+				i++
+			}
+			*target = value
+			changed = true
+			continue
+		}
+
+		switch name {
+		case "--strict", "--offline", "--no-guard", "--check":
+			// A shim boolean: kept for parseGuardShimArgs.
+			forwarded = append(forwarded, arg)
+		case "--allow-stale", "--format":
+			// A shim option with a value: keep the value with it so a value
+			// that looks like a global flag is not misread.
+			forwarded = append(forwarded, arg)
+			if !inline && i+1 < len(args) {
+				forwarded = append(forwarded, args[i+1])
+				i++
+			}
+		default:
+			// Not a shim flag: it and the rest are npm's.
+			return append(forwarded, args[i:]...), changed, nil
+		}
+	}
+	return forwarded, changed, nil
+}
+
+// parseGuardShimArgs reads the shim flags that precede the package manager
+// command and returns the arguments to forward. An option the shim does not
+// know ends the shim's flags: it and everything after it belong to npm.
+// --offline is both a guard flag and an npm flag, so it also stays in the
+// forwarded arguments.
+func parseGuardShimArgs(args []string) (opts guardShimOptions, forwarded []string, help bool, err error) {
+	opts = defaultGuardShimOptions()
+	prefix := make([]string, 0, 1)
+	i := 0
+	for i < len(args) {
+		arg := args[i]
+		if arg == "--" {
+			return opts, append(prefix, args[i+1:]...), false, nil
+		}
+		if arg == "-h" || arg == "--help" {
+			return opts, nil, true, nil
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		name, value, inline := strings.Cut(arg, "=")
+		switch name {
+		case "--strict", "--offline", "--no-guard", "--check":
+			enabled := true
+			if inline {
+				parsed, parseErr := strconv.ParseBool(value)
+				if parseErr != nil {
+					return opts, nil, false, fmt.Errorf("guard npm: %s: %w", name, parseErr)
+				}
+				enabled = parsed
+			}
+			switch name {
+			case "--strict":
+				opts.strict = enabled
+			case "--offline":
+				opts.offline = enabled
+				// npm understands --offline too; keep it so npm's own
+				// behavior is unchanged.
+				prefix = append(prefix, arg)
+			case "--no-guard":
+				opts.noGuard = enabled
+			case "--check":
+				opts.check = enabled
+			}
+			i++
+		case "--allow-stale":
+			if inline {
+				opts.staleAfter, err = parseStaleAfter(value)
+				if err != nil {
+					return opts, nil, false, err
+				}
+				i++
+				continue
+			}
+			if i+1 >= len(args) {
+				return opts, nil, false, fmt.Errorf("guard npm: --allow-stale needs a duration")
+			}
+			opts.staleAfter, err = parseStaleAfter(args[i+1])
+			if err != nil {
+				return opts, nil, false, err
+			}
+			i += 2
+		case "--format":
+			if inline {
+				if err := setGuardFormat(&opts, value); err != nil {
+					return opts, nil, false, err
+				}
+				i++
+				continue
+			}
+			if i+1 >= len(args) {
+				return opts, nil, false, fmt.Errorf("guard npm: --format needs table or json")
+			}
+			if err := setGuardFormat(&opts, args[i+1]); err != nil {
+				return opts, nil, false, err
+			}
+			i += 2
+		default:
+			// Not a shim flag: it and the rest are npm's.
+			return opts, append(prefix, args[i:]...), false, nil
+		}
+	}
+	return opts, append(prefix, args[i:]...), false, nil
+}
+
+// parseStaleAfter validates the --allow-stale duration.
+func parseStaleAfter(value string) (time.Duration, error) {
+	staleAfter, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("guard npm: --allow-stale: %w", err)
+	}
+	if staleAfter < 0 {
+		return 0, fmt.Errorf("guard npm: --allow-stale must not be negative")
+	}
+	return staleAfter, nil
+}
+
+// setGuardFormat validates the report format.
+func setGuardFormat(opts *guardShimOptions, value string) error {
+	switch value {
+	case guard.FormatTable, guard.FormatJSON:
+		opts.format = value
+		return nil
+	default:
+		return fmt.Errorf("guard npm: unknown format %q (want table or json)", value)
+	}
+}
+
+// guardNPMDeps is everything the npm shim reads and runs. Tests point it at
+// fixture paths, a fake matcher, a fixed clock and a fake execer.
+type guardNPMDeps struct {
+	cwd         string
+	editorRoots []guard.EditorRoot
+	mcpPaths    []string
+	matcher     guard.Matcher
+	index       malwaredb.Status
+	execer      guard.Execer
+	out         io.Writer
+	errOut      io.Writer
+	now         time.Time
+	ci          bool
+}
+
+// newGuardNPMDeps resolves the default paths and wires the malware-index
+// service. With --offline it reads the snapshot only, so no refresh is
+// triggered; otherwise Status starts the same daily-budgeted background refresh
+// the rest of bastion uses, which never blocks the shim.
+func newGuardNPMDeps(opts *rootOptions, shim guardShimOptions) (guardNPMDeps, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return guardNPMDeps{}, fmt.Errorf("guard npm: resolve home directory: %w", err)
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return guardNPMDeps{}, fmt.Errorf("guard npm: resolve config directory: %w", err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return guardNPMDeps{}, fmt.Errorf("guard npm: resolve working directory: %w", err)
+	}
+
+	service := newMalwareIndexService(opts.paths)
+	status := service.Snapshot()
+	if !shim.offline {
+		status = service.Status()
+	}
+	return guardNPMDeps{
+		cwd:         cwd,
+		editorRoots: guard.DefaultEditorRoots(home),
+		mcpPaths:    guardMCPPaths(home, configDir, cwd),
+		matcher:     service,
+		index:       status,
+		execer:      guard.SystemExecer{},
+		now:         time.Now(),
+		ci:          isCI(os.Getenv("CI")),
+	}, nil
+}
+
+// runGuardNPM builds the request and runs the shim. The verdict goes to stdout
+// for --check and to stderr otherwise, so an executed package manager owns
+// stdout.
+func runGuardNPM(ctx context.Context, deps guardNPMDeps, shim guardShimOptions, args []string) error {
+	out := deps.out
+	if !shim.check {
+		out = deps.errOut
+	}
+	req := guard.Request{
+		PM:          "npm",
+		Args:        args,
+		Dir:         deps.cwd,
+		EditorRoots: deps.editorRoots,
+		MCPPaths:    deps.mcpPaths,
+		Options: guard.Options{
+			Strict:     shim.strict,
+			CI:         deps.ci,
+			StaleAfter: shim.staleAfter,
+			NoGuard:    shim.noGuard,
+			Check:      shim.check,
+			Now:        deps.now,
+		},
+	}
+	_, err := guard.Run(ctx, guard.Deps{
+		Matcher: deps.matcher,
+		Index:   deps.index,
+		Execer:  deps.execer,
+	}, req, out, shim.format)
+	return err
+}
+
+// isCI reports whether the environment is a CI run, which defaults to
+// fail-closed. The values CI systems use for "off" are treated as interactive.
+func isCI(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
 }
 
 // guardInventoryDeps is everything the inventory reads. Tests point it at a

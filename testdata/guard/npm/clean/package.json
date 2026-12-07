@@ -1,0 +1,12 @@
+{
+  "name": "guard-clean-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "left-pad": "1.0.0",
+    "@scope/pkg": "^2.0.0"
+  }
+}

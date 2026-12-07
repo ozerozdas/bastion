@@ -1,0 +1,34 @@
+[
+  {
+    "level": "warn",
+    "message": "dependency \"from-git\" is a git dependency"
+  },
+  {
+    "level": "warn",
+    "message": "dependency \"from-shorthand\" is a git dependency"
+  },
+  {
+    "level": "warn",
+    "message": "dependency \"from-tarball\" is a tarball dependency"
+  },
+  {
+    "level": "warn",
+    "message": "dependency \"local-tarball\" is a tarball dependency"
+  },
+  {
+    "level": "warn",
+    "message": "package.json defines a \"postinstall\" install hook"
+  },
+  {
+    "level": "warn",
+    "message": "package.json defines a \"preinstall\" install hook"
+  },
+  {
+    "level": "warn",
+    "message": "project .npmrc re-enables install scripts (ignore-scripts=false)"
+  },
+  {
+    "level": "warn",
+    "message": "project .npmrc sets a custom registry"
+  }
+]

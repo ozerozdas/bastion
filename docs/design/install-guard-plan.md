@@ -71,8 +71,10 @@ func (s *Service) MatchPackage(ctx context.Context, ecosystem, name, version str
 ```
 
 Implementation reuses `currentIndex()` (cache load, no network), `normalizeName`, and
-`advisory.affected` — a thin wrapper, not new matching logic. A version-less name matches only
-all-versions advisories (same as `Match`). Add `internal/malwaredb/match_package_test.go`.
+`advisory.affected` — a thin wrapper, not new matching logic. A version-less name matches every
+advisory naming the package and marks the match `Unpinned`; the guard blocks on an unpinned match,
+because it cannot prove the requested version is clean. Add
+`internal/malwaredb/match_package_test.go`.
 
 The guard triggers the daily-budgeted *background* refresh via the existing `Status()`, never a
 foreground download, and computes staleness from `Snapshot().BuiltAt` against `--allow-stale`.
@@ -183,7 +185,7 @@ readers take explicit roots so tests pass fixture dirs (no real `$HOME`).
   read.
 - `MatchPackage` with an in-memory index built from the existing archive fixture: npm hit, PyPI
   PEP-503 hit, `vscode`/`vscode:open-vsx.org` hit (the case `Match` cannot reach), miss, `checked
-  == false` on empty cache, version-less → all-versions only.
+  == false` on empty cache, version-less → every named advisory, marked unpinned.
 - Golden test for `--format json` output (`testdata/guard/inventory.golden.json`, `-update` to
   refresh, matching §9.5).
 
