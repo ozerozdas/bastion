@@ -113,8 +113,8 @@ type InventoryEntry struct {
 // ReviewSignal is a read-only observation that deserves review but is not a
 // malware match. It never blocks by itself.
 type ReviewSignal struct {
-	Level   string // "warn"
-	Message string
+	Level   string `json:"level"` // "warn"
+	Message string `json:"message"`
 }
 
 // Verdict is the guard's decision for one package-manager invocation.
