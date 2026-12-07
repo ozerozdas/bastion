@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/ozerozdas/bastion/internal/guard"
 	"log/slog"
 	"os"
 
@@ -33,6 +34,10 @@ func exitCode(err error) int {
 	case errors.Is(err, errGuardBlock):
 		return 3
 	default:
+		var pmExit *guard.ExitError
+		if errors.As(err, &pmExit) {
+			return pmExit.Code
+		}
 		return 1
 	}
 }

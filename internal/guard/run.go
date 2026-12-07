@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
-	"syscall"
 
 	"github.com/ozerozdas/bastion/internal/malwaredb"
 )
@@ -33,23 +30,13 @@ type Execer interface {
 // it, passing the original arguments and environment unchanged.
 type SystemExecer struct{}
 
-// Exec implements Execer with exec.LookPath + syscall.Exec. There is no shell,
-// so no argument is reinterpreted, and no environment variable is added or
-// removed.
-func (SystemExecer) Exec(name string, args []string) error {
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return fmt.Errorf("guard: find %s: %w", name, err)
-	}
-	argv := make([]string, 0, len(args)+1)
-	argv = append(argv, path)
-	argv = append(argv, args...)
-	// The process is replaced, so the verdict written before this call is the
-	// last thing the shim itself emits. A failed exec returns instead.
-	if err := syscall.Exec(path, argv, os.Environ()); err != nil {
-		return fmt.Errorf("guard: exec %s: %w", name, err)
-	}
-	return nil
+// ExitError carries the package manager's exit code when it ran as a child
+// process (Windows, where the shim cannot replace itself). The CLI exits with
+// the same code.
+type ExitError struct{ Code int }
+
+func (e *ExitError) Error() string {
+	return fmt.Sprintf("guard: package manager exited with %d", e.Code)
 }
 
 // Deps is everything the shim reads and runs. Matcher and Index are the local
