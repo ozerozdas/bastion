@@ -165,9 +165,9 @@ type Resolution struct {
 
 // ResolveNPM turns an npm command line into the package specs it would install.
 // Packages named as arguments win; a bare `install`/`i`/`add` or `ci` resolves
-// the project's package.json dependencies and takes pinned versions from
-// package-lock.json. Anything it cannot map exactly is reported as unresolved,
-// never guessed.
+// every package the project's package-lock.json installs (including transitive
+// dependencies) plus any manifest dependency the lockfile does not pin.
+// Anything it cannot map exactly is reported as unresolved, never guessed.
 func ResolveNPM(dir string, args []string) Resolution {
 	command, rest, ok := npmInstallCommand(args)
 	if !ok {
@@ -454,9 +454,12 @@ func readProjectManifest(dir string) (projectManifest, bool) {
 	return manifest, true
 }
 
-// resolveFromProject lists the project's dependencies. Versions come from
-// package-lock.json when it pins one; otherwise an exact package.json version
-// is used, and a range is left unpinned.
+// resolveFromProject lists every package the project installs: each package
+// the lockfile pins, plus any manifest dependency the lockfile does not pin.
+// A lockfile-pinned package is emitted at each version it installs, including
+// nested and scoped transitive dependencies. For a manifest dependency the
+// lockfile cannot pin, an exact package.json version is used and a range is
+// left unpinned.
 func resolveFromProject(dir, command string) Resolution {
 	res := Resolution{Command: command, Source: "package.json"}
 	manifest, ok := readProjectManifest(dir)
@@ -465,23 +468,35 @@ func resolveFromProject(dir, command string) Resolution {
 	}
 
 	pins := readLockfilePins(dir)
-	for _, dep := range manifestDependencies(manifest) {
-		versions := pins[strings.ToLower(dep.name)]
-		if len(versions) == 0 {
-			if version := exactNPMVersion(dep.spec); version != "" {
-				versions = []string{version}
-			} else {
-				versions = []string{""}
-			}
+	seen := make(map[string]struct{}, len(pins))
+	add := func(name, version string) {
+		name = strings.ToLower(name)
+		key := name + "\x00" + version
+		if _, duplicate := seen[key]; duplicate {
+			return
 		}
+		seen[key] = struct{}{}
+		res.Specs = append(res.Specs, PkgSpec{
+			Ecosystem: EcosystemNPM,
+			Name:      name,
+			Version:   version,
+		})
+	}
+
+	for name, versions := range pins {
 		for _, version := range versions {
-			res.Specs = append(res.Specs, PkgSpec{
-				Ecosystem: EcosystemNPM,
-				Name:      strings.ToLower(dep.name),
-				Version:   version,
-			})
+			add(name, version)
 		}
 	}
+	// A dependency the lockfile does not pin still installs from
+	// package.json, so keep it rather than dropping it from the check.
+	for _, dep := range manifestDependencies(manifest) {
+		if len(pins[strings.ToLower(dep.name)]) > 0 {
+			continue
+		}
+		add(dep.name, exactNPMVersion(dep.spec))
+	}
+
 	sort.Slice(res.Specs, func(i, j int) bool {
 		if res.Specs[i].Name != res.Specs[j].Name {
 			return res.Specs[i].Name < res.Specs[j].Name

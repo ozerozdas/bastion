@@ -262,8 +262,41 @@ func TestResolveNPMFromProjectLockfileV1(t *testing.T) {
 	}`)
 
 	got := ResolveNPM(dir, []string{"install"})
-	if len(got.Specs) != 1 || got.Specs[0].Name != "v1-dep" || got.Specs[0].Version != "3.4.5" {
-		t.Fatalf("specs = %+v, want v1-dep@3.4.5", got.Specs)
+	want := []PkgSpec{
+		{Ecosystem: EcosystemNPM, Name: "nested", Version: "0.1.0"},
+		{Ecosystem: EcosystemNPM, Name: "v1-dep", Version: "3.4.5"},
+	}
+	if !reflect.DeepEqual(got.Specs, want) {
+		t.Fatalf("specs = %+v, want %+v", got.Specs, want)
+	}
+}
+
+func TestResolveNPMFromProjectIncludesTransitiveDependencies(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "package.json", `{"dependencies":{"direct":"^2.0.0"}}`)
+	writeFile(t, dir, "package-lock.json", `{
+	  "lockfileVersion": 3,
+	  "packages": {
+	    "node_modules/direct": {"version": "2.0.0"},
+	    "node_modules/direct/node_modules/transitive": {"version": "0.1.0"},
+	    "node_modules/@scope/transitive": {"version": "1.2.3"},
+	    "node_modules/direct/node_modules/@scope/nested": {"version": "4.5.6"}
+	  }
+	}`)
+
+	want := []PkgSpec{
+		{Ecosystem: EcosystemNPM, Name: "@scope/nested", Version: "4.5.6"},
+		{Ecosystem: EcosystemNPM, Name: "@scope/transitive", Version: "1.2.3"},
+		{Ecosystem: EcosystemNPM, Name: "direct", Version: "2.0.0"},
+		{Ecosystem: EcosystemNPM, Name: "transitive", Version: "0.1.0"},
+	}
+	for _, args := range [][]string{{"ci"}, {"install"}} {
+		t.Run(args[0], func(t *testing.T) {
+			got := ResolveNPM(dir, args)
+			if !reflect.DeepEqual(got.Specs, want) {
+				t.Fatalf("specs = %+v, want %+v", got.Specs, want)
+			}
+		})
 	}
 }
 
