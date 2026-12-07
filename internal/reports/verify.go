@@ -125,18 +125,21 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 		return fixplan.Verification{}, fmt.Errorf("reports: latest succeeded scan of asset %d: %w", assetID, err)
 	}
 
-	rows, err := queries.ListLatestFindings(ctx, sqlcdb.ListLatestFindingsParams{
-		AssetID: assetID,
-		Type:    string(findings.TypeVulnerability),
-		Status:  FindingStatusOpen,
-		Now:     s.expiryNow(),
-		Limit:   allRows,
-		Offset:  0,
+	// The step and its promise come from that same base scan, not from a second
+	// "latest findings" read: a scan landing between the two reads would
+	// otherwise promise findings the diff never compares against.
+	rows, err := queries.ListFindingsByScan(ctx, sqlcdb.ListFindingsByScanParams{
+		ScanID: base.ID,
+		Type:   string(findings.TypeVulnerability),
+		Status: FindingStatusOpen,
+		Now:    s.expiryNow(),
+		Limit:  allRows,
+		Offset: 0,
 	})
 	if err != nil {
 		return fixplan.Verification{}, fmt.Errorf("reports: list findings for the verification: %w", err)
 	}
-	step, ok := matchStep(rows, ecosystem, pkg, target)
+	step, ok := matchStep(scanFindingInputs(rows), ecosystem, pkg, target)
 	if !ok {
 		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s is not in the asset's current fix plan", ErrPullRequestStep, ecosystem, pkg, target)
 	}
@@ -240,7 +243,7 @@ func recordedPullRequest(ctx context.Context, queries *sqlcdb.Queries, assetID i
 
 // promisedFingerprints is the fingerprint of every finding of the step: what
 // the verification asks the branch scan to stop reporting.
-func promisedFingerprints(rows []sqlcdb.ListLatestFindingsRow, ids []int64) []string {
+func promisedFingerprints(rows []sqlcdb.ListFindingsByScanRow, ids []int64) []string {
 	wanted := make(map[int64]struct{}, len(ids))
 	for _, id := range ids {
 		wanted[id] = struct{}{}
@@ -252,6 +255,23 @@ func promisedFingerprints(rows []sqlcdb.ListLatestFindingsRow, ids []int64) []st
 		}
 	}
 	return out
+}
+
+// scanFindingInputs maps one scan's findings to the fix plan's inputs, so the
+// step is built from the same rows its promise is read from.
+func scanFindingInputs(rows []sqlcdb.ListFindingsByScanRow) []fixplan.Input {
+	inputs := make([]fixplan.Input, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, fixplan.Input{
+			ID:             row.ID,
+			Ecosystem:      row.Ecosystem.String,
+			PackageName:    row.PackageName.String,
+			PackageVersion: row.PackageVersion.String,
+			FixedVersion:   row.FixedVersion.String,
+			Severity:       findings.Severity(row.Severity),
+		})
+	}
+	return inputs
 }
 
 // attachVerifications attaches each step's recorded verification, counting

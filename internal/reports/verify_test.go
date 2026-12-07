@@ -224,6 +224,56 @@ func TestOpenFixPlanVerificationEnqueuesBranchScan(t *testing.T) {
 	}
 }
 
+// TestOpenFixPlanVerificationPromisesBaseScan proves the step and its promise
+// come from the recorded base scan: an older scan's findings are never
+// promised, so the "closed" count compares against the same scan.
+func TestOpenFixPlanVerificationPromisesBaseScan(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	asset := seedGitHubAsset(t, db, "acme/app")
+
+	older := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.0", "4.17.21", findings.SeverityCritical)
+	seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(9), older)
+	baseLodash := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.1", "4.17.21", findings.SeverityCritical)
+	baseID := seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(10), baseLodash)
+	recordPullRequest(t, db, asset.ID, "npm", "lodash", "4.17.21", "bastion/bump-lodash-4.17.21")
+
+	enqueuer := &fakeScanEnqueuer{db: db}
+	service, err := reports.NewService(db,
+		reports.WithGitHub(func(string) (reports.PullRequestClient, error) { return &fakePullRequestClient{sha: "head-sha"}, nil }, fakeTokenSource{kind: connections.KindGitHub}),
+		reports.WithScanEnqueuer(enqueuer),
+	)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+
+	if _, err := service.OpenFixPlanVerification(ctx, asset.ID, reports.VerificationInput{
+		Ecosystem: "npm",
+		Package:   "lodash",
+		Target:    "4.17.21",
+	}); err != nil {
+		t.Fatalf("OpenFixPlanVerification: %v", err)
+	}
+
+	records, err := sqlcdb.New(db).ListFixPlanVerifications(ctx, asset.ID)
+	if err != nil {
+		t.Fatalf("ListFixPlanVerifications: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("recorded verifications = %d, want 1", len(records))
+	}
+	if records[0].BaseScanID != baseID {
+		t.Errorf("base scan = %d, want %d", records[0].BaseScanID, baseID)
+	}
+	var promised []string
+	if err := json.Unmarshal([]byte(records[0].PromisedFingerprints), &promised); err != nil {
+		t.Fatalf("decode promised fingerprints: %v", err)
+	}
+	if len(promised) != 1 || promised[0] != baseLodash.Fingerprint {
+		t.Errorf("promised = %v, want the base scan's finding %s", promised, baseLodash.Fingerprint)
+	}
+}
+
 // TestOpenFixPlanVerificationReusesInFlight proves a second verify of the same
 // step while its scan is queued returns the recorded verification instead of
 // queueing another scan.
