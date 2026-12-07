@@ -65,6 +65,36 @@ func TestRunBlocksMatchAndNeverExecs(t *testing.T) {
 	}
 }
 
+func TestRunBlocksUnpinnedRequest(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	matcher := &fakeMatcher{
+		hits:    map[string][]malwaredb.Match{"npm|left-pad|": {{ID: "MAL-2026-0001", Unpinned: true}}},
+		checked: true,
+	}
+	execer := &fakeExecer{}
+	var out bytes.Buffer
+
+	result, err := Run(context.Background(), Deps{Matcher: matcher, Index: recentIndex(now), Execer: execer}, Request{
+		PM:      "npm",
+		Args:    []string{"install", "left-pad"},
+		Dir:     t.TempDir(),
+		Options: Options{Now: now},
+	}, &out, FormatTable)
+
+	if !errors.Is(err, ErrBlocked) {
+		t.Fatalf("Run error = %v, want ErrBlocked", err)
+	}
+	if !result.Verdict.Blocked {
+		t.Fatal("Verdict.Blocked = false, want true")
+	}
+	if len(execer.calls) != 0 {
+		t.Fatalf("execer calls = %+v, want none for a blocked install", execer.calls)
+	}
+	if !strings.Contains(out.String(), "without a pinned version") {
+		t.Fatalf("verdict does not explain the unpinned match:\n%s", out.String())
+	}
+}
+
 func TestRunExecsCleanInstallWithOriginalArgs(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	matcher := &fakeMatcher{checked: true}

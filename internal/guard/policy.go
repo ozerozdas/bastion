@@ -53,7 +53,16 @@ func Decide(in PolicyInput) Verdict {
 	}
 	if len(in.Matches) > 0 {
 		verdict.Blocked = true
+		unpinned := 0
+		for _, match := range in.Matches {
+			if match.Unpinned {
+				unpinned++
+			}
+		}
 		verdict.Reason = fmt.Sprintf("%d malicious-package advisory match(es)", len(in.Matches))
+		if unpinned > 0 {
+			verdict.Reason = fmt.Sprintf("%d malicious-package advisory match(es), %d without a pinned version", len(in.Matches), unpinned)
+		}
 		return verdict
 	}
 	if in.Checks == 0 {

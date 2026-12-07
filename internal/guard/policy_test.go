@@ -30,6 +30,12 @@ func TestDecide(t *testing.T) {
 			wantReason:  "match",
 		},
 		{
+			name:        "an unpinned match blocks and says so",
+			input:       PolicyInput{Matches: []malwaredb.Match{{ID: "MAL-2026-0001", Unpinned: true}}, Checked: true, Checks: 1},
+			wantBlocked: true,
+			wantReason:  "without a pinned version",
+		},
+		{
 			name:        "match blocks on a stale index",
 			input:       PolicyInput{Matches: match, Checked: true, Stale: true, Checks: 1},
 			wantBlocked: true,
