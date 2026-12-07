@@ -893,6 +893,7 @@
   "fixPlan.verify.retry": "再試行",
   "fixPlan.verify.again": "もう一度検証",
   "fixPlan.verify.closed": "約束した {promised} 件のうち {closed} 件を解消",
+  "fixPlan.verify.partial": "ブランチスキャンが不完全です。一部のスキャナーが失敗したため、解消数が実際より多く見える可能性があります",
   "fixPlan.verify.introduced.one": "プルリクエストのブランチで新しい検出結果が {count} 件増えました",
   "fixPlan.verify.introduced.other": "プルリクエストのブランチで新しい検出結果が {count} 件増えました",
   "fixPlan.verify.seeScan": "スキャン #{scan} を見る",

@@ -437,6 +437,82 @@ func TestFixPlanReadsVerificationCounts(t *testing.T) {
 	if other := stepFor(t, plan, "minimist"); other.Verification != nil {
 		t.Errorf("minimist verification = %+v, want nil", other.Verification)
 	}
+	if verification.Partial {
+		t.Error("partial = true, want false when every scanner succeeded")
+	}
+}
+
+// TestFixPlanFlagsPartialVerification proves a branch scan whose scanner failed
+// still counts, but is flagged so the plan can say the closed count may be
+// overstated.
+func TestFixPlanFlagsPartialVerification(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	asset := seedAsset(t, db, findings.AssetKindRepo, "acme/app", "acme/app")
+
+	lodash := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.0", "4.17.21", findings.SeverityCritical)
+	baseScanID := seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(10), lodash)
+
+	// The branch scan drops the promised finding, but one of its scanners
+	// failed: the scan still succeeds, and the count is not trustworthy.
+	branchScan, err := sqlcdb.New(db).CreateScan(ctx, sqlcdb.CreateScanParams{
+		AssetID:     asset.ID,
+		Status:      "queued",
+		Trigger:     store.ScanTriggerVerify,
+		RefOverride: sql.NullString{String: "head-sha", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("CreateScan: %v", err)
+	}
+	if err := store.SaveScanResult(ctx, db, branchScan.ID, store.ScanResult{
+		Status:     store.ScanStatusSucceeded,
+		FinishedAt: at(12),
+		ScannerRuns: []store.ScannerRun{
+			{Scanner: "trivy", Status: "succeeded"},
+			{Scanner: "gitleaks", Status: "failed", Error: "timeout"},
+		},
+	}); err != nil {
+		t.Fatalf("SaveScanResult: %v", err)
+	}
+
+	encoded, err := json.Marshal([]string{lodash.Fingerprint})
+	if err != nil {
+		t.Fatalf("encode promised: %v", err)
+	}
+	if err := sqlcdb.New(db).UpsertFixPlanVerification(ctx, sqlcdb.UpsertFixPlanVerificationParams{
+		AssetID:              asset.ID,
+		Ecosystem:            "npm",
+		Package:              "lodash",
+		Target:               "4.17.21",
+		PullNumber:           7,
+		HeadSha:              "head-sha",
+		BaseScanID:           baseScanID,
+		ScanID:               branchScan.ID,
+		PromisedFingerprints: string(encoded),
+		CreatedAt:            at(11).UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("UpsertFixPlanVerification: %v", err)
+	}
+
+	service, err := reports.NewService(db)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	plan, err := service.FixPlan(ctx, asset.ID)
+	if err != nil {
+		t.Fatalf("FixPlan: %v", err)
+	}
+
+	verification := stepFor(t, plan, "lodash").Verification
+	if verification == nil {
+		t.Fatal("lodash step has no verification")
+	}
+	if !verification.Partial {
+		t.Error("partial = false, want true when a scanner failed")
+	}
+	if verification.Closed != 1 {
+		t.Errorf("closed = %d, want 1", verification.Closed)
+	}
 }
 
 // TestFixPlanDropsOrphanedVerification proves a stored verification whose step

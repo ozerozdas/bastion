@@ -5054,7 +5054,7 @@ components:
         only when `status` is `succeeded`; before that they are `0`.
       additionalProperties: false
       required:
-        [status, scan_id, head_sha, base_scan_id, promised, closed, introduced, introduced_finding_ids]
+        [status, scan_id, head_sha, base_scan_id, partial, promised, closed, introduced, introduced_finding_ids]
       properties:
         status:
           $ref: "#/components/schemas/ScanStatus"
@@ -5080,6 +5080,12 @@ components:
           description: |
             The pull request branch's commit the scan was queued for, resolved
             on GitHub when the verification started.
+        partial:
+          type: boolean
+          description: |
+            Whether some scanner failed during the branch scan. The scan still
+            succeeds, but a scanner that did not run reports no findings, so the
+            closed count may be overstated.
         promised:
           type: integer
           minimum: 0

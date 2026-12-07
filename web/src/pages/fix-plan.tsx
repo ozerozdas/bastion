@@ -787,6 +787,11 @@ function VerificationOutcome({
           promised: verification.promised,
         })}
       </span>
+      {verification.partial ? (
+        <span className="text-[0.6875rem] text-medium">
+          {t('fixPlan.verify.partial')}
+        </span>
+      ) : null}
       {verification.introduced > 0 ? (
         <>
           <span className="text-[0.6875rem] text-medium">

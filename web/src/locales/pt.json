@@ -893,6 +893,7 @@
   "fixPlan.verify.retry": "Tentar novamente",
   "fixPlan.verify.again": "Verificar novamente",
   "fixPlan.verify.closed": "Fecha {closed} de {promised} achados prometidos",
+  "fixPlan.verify.partial": "A varredura do branch está incompleta: alguns scanners falharam, então as contagens de fechamento podem estar superestimadas",
   "fixPlan.verify.introduced.one": "Introduziu {count} novo achado no branch do pull request",
   "fixPlan.verify.introduced.other": "Introduziu {count} novos achados no branch do pull request",
   "fixPlan.verify.seeScan": "Ver a varredura #{scan}",

@@ -1924,6 +1924,11 @@ type FixPlanVerification struct {
 	// IntroducedFindingIds The introduced findings, by id. Empty when there are none.
 	IntroducedFindingIds []int64 `json:"introduced_finding_ids"`
 
+	// Partial Whether some scanner failed during the branch scan. The scan still
+	// succeeds, but a scanner that did not run reports no findings, so the
+	// closed count may be overstated.
+	Partial bool `json:"partial"`
+
 	// Promised How many of the step's findings the verification asks the scan to close.
 	Promised int `json:"promised"`
 

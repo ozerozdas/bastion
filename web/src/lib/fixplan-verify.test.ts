@@ -83,6 +83,7 @@ const verification = {
   scan_id: 42,
   base_scan_id: 40,
   head_sha: 'a'.repeat(40),
+  partial: false,
   promised: 1,
   closed: 0,
   introduced: 0,

@@ -220,6 +220,7 @@ func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID 
 			Status:     row.ScanStatus,
 			ScanID:     row.ScanID,
 			BaseScanID: row.BaseScanID,
+			Partial:    row.ScanPartial,
 			HeadSHA:    row.HeadSha,
 			Promised:   len(decodeFingerprints(row.PromisedFingerprints)),
 		}, true, nil
@@ -319,6 +320,7 @@ func (s *Service) attachVerifications(ctx context.Context, asset sqlcdb.Asset, p
 			Status:     row.ScanStatus,
 			ScanID:     row.ScanID,
 			BaseScanID: row.BaseScanID,
+			Partial:    row.ScanPartial,
 			HeadSHA:    row.HeadSha,
 		}
 		promised := decodeFingerprints(row.PromisedFingerprints)

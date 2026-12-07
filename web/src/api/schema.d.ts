@@ -2927,6 +2927,12 @@ export interface components {
              *     on GitHub when the verification started.
              */
             head_sha: string;
+            /**
+             * @description Whether some scanner failed during the branch scan. The scan still
+             *     succeeds, but a scanner that did not run reports no findings, so the
+             *     closed count may be overstated.
+             */
+            partial: boolean;
             /** @description How many of the step's findings the verification asks the scan to close. */
             promised: number;
             /** @description How many promised findings the branch scan no longer reports. */
