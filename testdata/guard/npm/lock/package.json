@@ -1,0 +1,16 @@
+{
+  "name": "guard-lock-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "left-pad": "^1.3.0",
+    "range-pinned": "1.2.3",
+    "every-version": "*"
+  },
+  "devDependencies": {
+    "dev-only": "~0.2.0"
+  },
+  "optionalDependencies": {
+    "@scope/optional": "2.0.0"
+  }
+}
