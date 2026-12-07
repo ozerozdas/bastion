@@ -71,10 +71,13 @@ type Finding struct {
 	Scanners       []string
 	// CWE lists the Common Weakness Enumeration ids the finding maps to, as
 	// canonical "CWE-<n>" strings; empty when the scanner reported none.
-	CWE    []string
-	Status string
-	State  string
-	Reason string
+	CWE []string
+	// RulePack names the user rule pack that produced a SAST finding (#205);
+	// empty for bundled rules and non-SAST findings.
+	RulePack string
+	Status   string
+	State    string
+	Reason   string
 	// DecidedBy is who made the decision: user or agent, empty without one.
 	DecidedBy string
 	// RuleRef is the suppression rule that closed the finding, 0 without one.
@@ -311,6 +314,7 @@ func (s *Service) listFindings(ctx context.Context, filter Filter, by Sort, limi
 			Scanner:        row.Scanner,
 			Scanners:       scanners,
 			CWE:            cwe,
+			RulePack:       row.RulePack.String,
 			Status:         row.Status,
 			State:          row.State.String,
 			Reason:         row.Reason.String,

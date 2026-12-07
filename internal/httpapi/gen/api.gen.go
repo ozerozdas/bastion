@@ -1579,6 +1579,10 @@ type Finding struct {
 	// RuleId CVE, GHSA or scanner rule id.
 	RuleId *string `json:"rule_id,omitempty"`
 
+	// RulePack Name of the user rule pack that produced a SAST finding (#205).
+	// Absent for bundled rules and for every non-SAST finding.
+	RulePack *string `json:"rule_pack,omitempty"`
+
 	// RuleRef The suppression rule that closed the finding, absent otherwise.
 	RuleRef *int64 `json:"rule_ref,omitempty"`
 	ScanId  int64  `json:"scan_id"`

@@ -228,6 +228,7 @@ INSERT INTO findings (
     scanner,
     scanners,
     cwe,
+    rule_pack,
     reachability,
     first_seen_scan_id,
     created_at
@@ -254,7 +255,8 @@ VALUES (
     ?19,
     ?20,
     ?21,
-    ?22
+    ?22,
+    ?23
 )
 `
 
@@ -278,6 +280,7 @@ type InsertFindingParams struct {
 	Scanner         string
 	Scanners        string
 	CWE             string
+	RulePack        sql.NullString
 	Reachability    sql.NullString
 	FirstSeenScanID sql.NullInt64
 	CreatedAt       string
@@ -304,6 +307,7 @@ func (q *Queries) InsertFinding(ctx context.Context, arg InsertFindingParams) er
 		arg.Scanner,
 		arg.Scanners,
 		arg.CWE,
+		arg.RulePack,
 		arg.Reachability,
 		arg.FirstSeenScanID,
 		arg.CreatedAt,
@@ -342,6 +346,7 @@ SELECT
     f.scanner,
     f.scanners,
     f.cwe,
+    f.rule_pack,
     f.reachability,
     f.first_seen_scan_id,
     CAST(CASE
@@ -424,6 +429,7 @@ type ListFindingsByScanRow struct {
 	Scanner         string
 	Scanners        string
 	CWE             string
+	RulePack        sql.NullString
 	Reachability    sql.NullString
 	FirstSeenScanID sql.NullInt64
 	Status          string
@@ -483,6 +489,7 @@ func (q *Queries) ListFindingsByScan(ctx context.Context, arg ListFindingsByScan
 			&i.Scanner,
 			&i.Scanners,
 			&i.CWE,
+			&i.RulePack,
 			&i.Reachability,
 			&i.FirstSeenScanID,
 			&i.Status,
@@ -538,6 +545,7 @@ SELECT
     f.scanner,
     f.scanners,
     f.cwe,
+    f.rule_pack,
     f.reachability,
     f.first_seen_scan_id,
     CAST(CASE
@@ -723,6 +731,7 @@ type ListLatestFindingsRow struct {
 	Scanner         string
 	Scanners        string
 	CWE             string
+	RulePack        sql.NullString
 	Reachability    sql.NullString
 	FirstSeenScanID sql.NullInt64
 	Status          string
@@ -791,6 +800,7 @@ func (q *Queries) ListLatestFindings(ctx context.Context, arg ListLatestFindings
 			&i.Scanner,
 			&i.Scanners,
 			&i.CWE,
+			&i.RulePack,
 			&i.Reachability,
 			&i.FirstSeenScanID,
 			&i.Status,

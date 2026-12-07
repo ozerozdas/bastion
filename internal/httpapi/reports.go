@@ -611,6 +611,7 @@ func findingResponse(finding reports.Finding) gen.Finding {
 		Scanner:         finding.Scanner,
 		Scanners:        finding.Scanners,
 		Cwe:             finding.CWE,
+		RulePack:        stringPointer(finding.RulePack),
 		Status:          gen.FindingStatus(finding.Status),
 		State:           findingStatePointer(finding.State),
 		Reason:          stringPointer(finding.Reason),

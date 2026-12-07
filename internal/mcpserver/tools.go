@@ -352,6 +352,7 @@ type findingItem struct {
 	Severity        string    `json:"severity" jsonschema:"severity"`
 	Title           string    `json:"title" jsonschema:"finding title as the scanner reported it"`
 	RuleID          string    `json:"rule_id,omitempty" jsonschema:"CVE, GHSA or scanner rule id"`
+	RulePack        string    `json:"rule_pack,omitempty" jsonschema:"user rule pack that produced a SAST finding, empty for bundled rules"`
 	PackageName     string    `json:"package_name,omitempty" jsonschema:"affected package"`
 	PackageVersion  string    `json:"package_version,omitempty" jsonschema:"installed version"`
 	FixedVersion    string    `json:"fixed_version,omitempty" jsonschema:"version that fixes the finding, empty when none is known"`
@@ -430,6 +431,7 @@ func findingResponse(finding reports.Finding) findingItem {
 		Severity:        finding.Severity,
 		Title:           finding.Title,
 		RuleID:          finding.RuleID,
+		RulePack:        finding.RulePack,
 		PackageName:     finding.PackageName,
 		PackageVersion:  finding.PackageVersion,
 		FixedVersion:    finding.FixedVersion,

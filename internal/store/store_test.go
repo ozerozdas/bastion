@@ -78,8 +78,8 @@ func TestOpenRunsMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationVersion: %v", err)
 	}
-	if version != 15 {
-		t.Fatalf("schema version = %d, want 15", version)
+	if version != 16 {
+		t.Fatalf("schema version = %d, want 16", version)
 	}
 }
 
@@ -124,8 +124,8 @@ func TestOpenIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationVersion: %v", err)
 	}
-	if version != 15 {
-		t.Fatalf("schema version after re-open = %d, want 15", version)
+	if version != 16 {
+		t.Fatalf("schema version after re-open = %d, want 16", version)
 	}
 }
 

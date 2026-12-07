@@ -19,6 +19,7 @@ INSERT INTO findings (
     scanner,
     scanners,
     cwe,
+    rule_pack,
     reachability,
     first_seen_scan_id,
     created_at
@@ -43,6 +44,7 @@ VALUES (
     sqlc.arg(scanner),
     sqlc.arg(scanners),
     sqlc.arg(cwe),
+    sqlc.narg(rule_pack),
     sqlc.narg(reachability),
     sqlc.arg(first_seen_scan_id),
     sqlc.arg(created_at)
@@ -106,6 +108,7 @@ SELECT
     f.scanner,
     f.scanners,
     f.cwe,
+    f.rule_pack,
     f.reachability,
     f.first_seen_scan_id,
     CAST(CASE
@@ -216,6 +219,7 @@ SELECT
     f.scanner,
     f.scanners,
     f.cwe,
+    f.rule_pack,
     f.reachability,
     f.first_seen_scan_id,
     CAST(CASE

@@ -4694,6 +4694,11 @@ components:
             `CWE-<n>` strings. `[]` when the scanner reported none.
           items:
             type: string
+        rule_pack:
+          type: string
+          description: |
+            Name of the user rule pack that produced a SAST finding (#205).
+            Absent for bundled rules and for every non-SAST finding.
         status:
           $ref: "#/components/schemas/FindingStatus"
         state:
