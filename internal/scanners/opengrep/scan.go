@@ -62,6 +62,11 @@ const (
 	ruleIDPrefix = rulesDirName + "."
 )
 
+// errScanTimeout is the cause Scan attaches to the deadline it owns. It tells
+// an invocation's timeout (partial results) apart from a caller's canceled or
+// expired context (an error).
+var errScanTimeout = errors.New("opengrep: scan deadline reached")
+
 // scanModule is the part of Service a Scanner needs. Keeping it an interface
 // lets tests stub the enabled state and the runner without a download.
 type scanModule interface {
@@ -71,6 +76,9 @@ type scanModule interface {
 	run(ctx context.Context, dir string) (runOutput, error)
 	runPack(ctx context.Context, dir, packDir string) (runOutput, error)
 	rulePacks() ([]rulePack, []string)
+	// scanTimeout is the wall-clock budget one Scan shares across all of its
+	// invocations.
+	scanTimeout() time.Duration
 }
 
 // Scanner adapts the downloaded module to the scanners.Scanner interface.
@@ -119,6 +127,18 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, _ scanners.Op
 	if ws == nil || ws.Dir == "" {
 		return nil, errors.New("opengrep: workspace directory is required")
 	}
+	// One deadline covers the whole scan: the install wait, the bundled run and
+	// every pack run share it, so a pathological pack cannot extend the scan
+	// past the budget by one full timeout per pack. The cause marks the budget
+	// as the scan's own, so an invocation can degrade to a partial result
+	// instead of reporting the caller's cancellation.
+	timeout := s.module.scanTimeout()
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithDeadlineCause(ctx, time.Now().Add(timeout), errScanTimeout)
+	defer cancel()
+
 	// A scan that starts while the UI's opt-in download is running waits for
 	// it; a failed earlier download is retried here rather than failing the
 	// scan with a stale error.
@@ -176,12 +196,25 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, _ scanners.Op
 		haveReport = true
 	}
 	for _, pack := range packs {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			// The shared deadline degraded the run. Keep what has been
+			// collected and say so; the caller's cancellation still fails the
+			// scan.
+			if errors.Is(context.Cause(ctx), errScanTimeout) {
+				raw.Warnings = append(raw.Warnings,
+					"opengrep: the scan deadline passed before every rule pack ran; results are partial")
+				break
+			}
+			return nil, err
 		}
 		out, err := s.module.runPack(ctx, ws.Dir, pack.dir)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				if errors.Is(context.Cause(ctx), errScanTimeout) {
+					raw.Warnings = append(raw.Warnings,
+						"opengrep: the scan deadline passed while a rule pack ran; results are partial")
+					break
+				}
 				return nil, err
 			}
 			raw.Warnings = append(raw.Warnings,
@@ -242,6 +275,10 @@ func (s *Service) runPack(ctx context.Context, dir, packDir string) (runOutput, 
 	return s.runArgs(ctx, dir, packDir)
 }
 
+// scanTimeout is the wall-clock budget one Scan shares across the bundled run
+// and every pack run.
+func (s *Service) scanTimeout() time.Duration { return s.timeout }
+
 // runArgs executes one opengrep invocation with a minimal environment and hard
 // budgets.
 func (s *Service) runArgs(ctx context.Context, dir, config string) (runOutput, error) {
@@ -279,11 +316,15 @@ func (s *Service) runArgs(ctx context.Context, dir, config string) (runOutput, e
 		return runOutput{}, fmt.Errorf("opengrep: start: %w", err)
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-
-	// A child that outlives the deadline (or a canceled scan) is killed as a
-	// group, so anything it spawned goes too.
+	// The scan sets the shared deadline before its first invocation; a direct
+	// run keeps a per-invocation budget. A child that outlives either (or a
+	// canceled scan) is killed as a group, so anything it spawned goes too.
+	runCtx := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
 	watcherDone := make(chan struct{})
 	go func() {
 		select {
@@ -316,15 +357,18 @@ func (s *Service) runArgs(ctx context.Context, dir, config string) (runOutput, e
 	close(watcherDone)
 	waitErr := cmd.Wait()
 
-	// The caller's cancellation wins over every other outcome: the scan is
-	// being canceled, not degraded.
-	if ctx.Err() != nil {
-		return runOutput{}, fmt.Errorf("opengrep: %w%s", ctx.Err(), stderr.suffix())
+	// The scan's own deadline degrades to a partial result, like the output
+	// cap. A caller's cancellation or deadline wins over every other outcome:
+	// the scan is being canceled, not degraded.
+	scanTimedOut := errors.Is(context.Cause(ctx), errScanTimeout)
+	runTimedOut := ctx.Err() == nil && runCtx.Err() != nil
+	if err := ctx.Err(); err != nil && !scanTimedOut {
+		return runOutput{}, fmt.Errorf("opengrep: %w%s", err, stderr.suffix())
 	}
 
 	out := runOutput{stdout: data}
 	switch {
-	case runCtx.Err() != nil:
+	case scanTimedOut || runTimedOut:
 		out.timedOut = true
 		out.warnings = append(out.warnings,
 			fmt.Sprintf("opengrep timed out after %s; results are partial", s.timeout))
@@ -499,6 +543,12 @@ func parse(data []byte, root string, asset findings.Asset) ([]findings.Finding, 
 			continue
 		}
 		id := ruleID(result.CheckID)
+		if strings.TrimSpace(result.RulePack) != "" {
+			// Scan already rewrote a pack check id to the pack's own rule id;
+			// stripping the bundled "rules." prefix here would mangle a pack
+			// id that happens to start with it.
+			id = strings.TrimSpace(result.CheckID)
+		}
 		if id == "" {
 			skipped++
 			continue
@@ -566,18 +616,42 @@ func (s *Scanner) Normalize(raw *scanners.RawResult, asset findings.Asset) ([]fi
 // canonicalPackRuleID maps a pack invocation's check id back to the rule id the
 // pack declares. opengrep prefixes a check id with the config path, whose exact
 // shape depends on how the config was passed, so the known ids are matched by
-// suffix instead of assuming a prefix.
+// suffix instead of assuming a prefix. One id can be the suffix of another
+// ("foo" and "bar.foo"), so the longest match wins; an exact id is matched
+// first.
 func canonicalPackRuleID(checkID string, ids []string) string {
 	id := strings.TrimSpace(checkID)
 	if id == "" {
 		return id
 	}
 	for _, known := range ids {
-		if id == known || strings.HasSuffix(id, "."+known) {
+		if id == known {
 			return known
 		}
 	}
-	return ruleID(id)
+	best := ""
+	for _, known := range ids {
+		if len(known) > len(best) && strings.HasSuffix(id, "."+known) {
+			best = known
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return fallbackRuleID(id)
+}
+
+// fallbackRuleID keeps the last dotted segment of a check id when no declared
+// id matched. The rest is the config path opengrep prefixed, and a path must
+// never become a finding's rule id.
+func fallbackRuleID(id string) string {
+	if index := strings.LastIndex(id, "."); index >= 0 {
+		id = id[index+1:]
+	}
+	if index := strings.LastIndexAny(id, `/\`); index >= 0 {
+		id = id[index+1:]
+	}
+	return strings.TrimSpace(id)
 }
 
 // ruleID strips opengrep's config-directory prefix from a check id.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -182,6 +183,12 @@ func isRuleFile(rel string) bool {
 // Each subdirectory is one pack, and its name is the pack name. An invalid
 // pack is skipped with a warning that names it and the offending file; the
 // other packs and the bundled rules still run.
+//
+// A rule id is a finding's identity, so an id that also belongs to the bundled
+// rules, or to a pack loaded earlier, is skipped with a warning: running both
+// would leave two findings for one rule that cannot be told apart. Packs load
+// in name order, so which pack keeps a shared id never depends on readdir
+// order.
 func (s *Service) rulePacks() ([]rulePack, []string) {
 	if s == nil || s.dataDir == "" {
 		return nil, nil
@@ -195,10 +202,25 @@ func (s *Service) rulePacks() ([]rulePack, []string) {
 		return nil, []string{fmt.Sprintf("opengrep: read rule packs directory: %v", err)}
 	}
 
+	// The bundled ids are the first claim on an id. Without a module
+	// directory there is no bundled set to collide with.
+	claimed := make(map[string]string)
+	if s.modulesDir != "" {
+		for id := range bundledRuleIDs(s.RulesDir()) {
+			claimed[id] = "the bundled rules"
+		}
+	}
+
 	var packs []rulePack
 	var warnings []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
+			// os.ReadDir does not follow a symlinked directory, so it would
+			// otherwise vanish without a trace.
+			if entry.Type()&os.ModeSymlink != 0 {
+				warnings = append(warnings,
+					fmt.Sprintf("opengrep: skipping rule pack %q: it is a symlink, which is not followed", entry.Name()))
+			}
 			continue
 		}
 		name := entry.Name()
@@ -213,11 +235,15 @@ func (s *Service) rulePacks() ([]rulePack, []string) {
 				fmt.Sprintf("opengrep: skipping rule pack %q: %v", name, err))
 			continue
 		}
-		pack, errs := loadRulePack(name, dir)
+		pack, errs, collisions := loadRulePack(name, dir, claimed)
+		warnings = append(warnings, collisions...)
 		if len(errs) > 0 {
 			warnings = append(warnings,
 				fmt.Sprintf("opengrep: skipping rule pack %q: %s", name, strings.Join(errs, "; ")))
 			continue
+		}
+		for _, id := range pack.ids {
+			claimed[id] = fmt.Sprintf("pack %q", pack.name)
 		}
 		packs = append(packs, pack)
 	}
@@ -225,33 +251,81 @@ func (s *Service) rulePacks() ([]rulePack, []string) {
 	return packs, warnings
 }
 
+// bundledRuleIDs collects every rule id the extracted bundled rule set
+// declares. A file that cannot be read or validated is ignored: the bundled
+// set's integrity is Install's job, and it must not stop user packs from
+// loading.
+func bundledRuleIDs(dir string) map[string]bool {
+	ids := make(map[string]bool)
+	if dir == "" {
+		return ids
+	}
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if !isPackRuleFile(entry.Name()) {
+			return nil
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // path is below the module directory.
+		if err != nil {
+			return nil
+		}
+		found, err := validateRuleFile(data)
+		if err != nil {
+			return nil
+		}
+		for _, id := range found {
+			ids[id] = true
+		}
+		return nil
+	})
+	return ids
+}
+
 // loadRulePack validates every rule file at the top of one pack directory. A
 // pack is all-or-nothing: one unreadable or invalid file skips the whole pack,
-// so a partially loaded pack can never be mistaken for a complete one.
-func loadRulePack(name, dir string) (rulePack, []string) {
+// so a partially loaded pack can never be mistaken for a complete one. claimed
+// maps a rule id already taken by the bundled rules or an earlier pack to its
+// owner; such rules are dropped with a warning. Only a valid pack returns ids,
+// so a skipped pack never claims an id.
+func loadRulePack(name, dir string, claimed map[string]string) (rulePack, []string, []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return rulePack{}, []string{err.Error()}
+		return rulePack{}, []string{err.Error()}, nil
 	}
 
 	var files []string
+	var problems []string
 	for _, entry := range entries {
-		if entry.IsDir() || !isPackRuleFile(entry.Name()) {
+		if entry.IsDir() {
+			// opengrep loads a config directory recursively, and bastion has
+			// only validated the files at the top.
+			problems = append(problems,
+				fmt.Sprintf("%s: subdirectories are not allowed in a rule pack", entry.Name()))
+			continue
+		}
+		if !isPackRuleFile(entry.Name()) {
 			continue
 		}
 		files = append(files, entry.Name())
 	}
+	if len(problems) > 0 {
+		return rulePack{}, problems, nil
+	}
 	if len(files) == 0 {
-		return rulePack{}, []string{"no .yaml or .yml rule files"}
+		return rulePack{}, []string{"no .yaml or .yml rule files"}, nil
 	}
 	sort.Strings(files)
 
 	pack := rulePack{name: name, dir: dir}
 	seen := make(map[string]string, len(files))
-	var problems []string
+	var warnings []string
 	for _, file := range files {
 		path := filepath.Join(dir, file)
-		info, err := os.Stat(path)
+		// Lstat does not follow a symlink: a linked rule file could point at
+		// content outside the pack that was never validated.
+		info, err := os.Lstat(path)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", file, err))
 			continue
@@ -282,13 +356,22 @@ func loadRulePack(name, dir string) (rulePack, []string) {
 				continue
 			}
 			seen[id] = file
+			if owner, ok := claimed[id]; ok {
+				warnings = append(warnings, fmt.Sprintf(
+					"opengrep: rule pack %q: skipping rule %q in %s: the id is already provided by %s",
+					name, id, file, owner))
+				continue
+			}
+			pack.ids = append(pack.ids, id)
 		}
-		pack.ids = append(pack.ids, ids...)
 	}
 	if len(problems) > 0 {
-		return rulePack{}, problems
+		return rulePack{}, problems, nil
 	}
-	return pack, nil
+	if len(pack.ids) == 0 {
+		return rulePack{}, []string{"every rule id is already provided by the bundled rules or an earlier pack"}, warnings
+	}
+	return pack, nil, warnings
 }
 
 // isPackRuleFile reports whether a pack directory entry is a rule file.
@@ -299,8 +382,8 @@ func isPackRuleFile(name string) bool {
 
 // validateRuleFile parses one rule file and returns its rule ids. It accepts
 // both the `rules:` list form and a single rule document, and enforces the
-// keys opengrep needs to compile a rule: id, message, severity, languages and
-// a pattern key.
+// keys opengrep needs to compile a rule: id, message, severity, a target
+// selector (languages or files) and a pattern key.
 func validateRuleFile(data []byte) ([]string, error) {
 	var document any
 	if err := yaml.Unmarshal(data, &document); err != nil {
@@ -330,8 +413,8 @@ func validateRuleFile(data []byte) ([]string, error) {
 		if strings.TrimSpace(stringValue(rule["severity"])) == "" {
 			return nil, fmt.Errorf("rule %q has no severity", id)
 		}
-		if languages, ok := rule["languages"].([]any); !ok || len(languages) == 0 {
-			return nil, fmt.Errorf("rule %q has no languages", id)
+		if !hasLanguages(rule) {
+			return nil, fmt.Errorf("rule %q has no languages or files", id)
 		}
 		if !hasPatternKey(rule) {
 			return nil, fmt.Errorf("rule %q has no pattern key", id)
@@ -362,12 +445,35 @@ func documentRules(document any) ([]any, error) {
 	}
 }
 
+// rulePatternKeys are the rule keys that give opengrep something to match. A
+// rule without one of them does not compile; a key that merely starts with
+// "pattern" (such as the pattern-not-* exclusions) cannot stand alone.
+var rulePatternKeys = []string{
+	"pattern",
+	"patterns",
+	"pattern-either",
+	"pattern-regex",
+	// Taint mode matches with a source/sink pair rather than one pattern.
+	"pattern-sources",
+	"pattern-sinks",
+}
+
 // hasPatternKey reports whether a rule has the matching pattern opengrep
-// requires. pattern-either and pattern-regex are accepted alongside pattern
-// and patterns.
+// requires.
 func hasPatternKey(rule map[string]any) bool {
-	for key := range rule {
-		if strings.HasPrefix(key, "pattern") {
+	for _, key := range rulePatternKeys {
+		if _, ok := rule[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// hasLanguages reports whether a rule selects its targets. opengrep accepts
+// `languages` or, as an alternative, a `files` glob list.
+func hasLanguages(rule map[string]any) bool {
+	for _, key := range []string{"languages", "files"} {
+		if list, ok := rule[key].([]any); ok && len(list) > 0 {
 			return true
 		}
 	}

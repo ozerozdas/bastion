@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ozerozdas/bastion/internal/findings"
 	"github.com/ozerozdas/bastion/internal/scanners"
@@ -228,6 +229,9 @@ type fakeModule struct {
 	packWarnings []string
 	packRaw      []byte
 	packErr      error
+	timeout      time.Duration
+	onRun        func(context.Context) (runOutput, error)
+	onPack       func(context.Context, string) (runOutput, error)
 }
 
 func (f *fakeModule) Enabled() bool { return f.enabled }
@@ -235,10 +239,17 @@ func (f *fakeModule) Status() Status {
 	return Status{Enabled: f.enabled, State: StateInstalled, Version: Version}
 }
 func (f *fakeModule) EnsureInstalled(context.Context) error { return f.err }
-func (f *fakeModule) run(context.Context, string) (runOutput, error) {
+func (f *fakeModule) scanTimeout() time.Duration            { return f.timeout }
+func (f *fakeModule) run(ctx context.Context, _ string) (runOutput, error) {
+	if f.onRun != nil {
+		return f.onRun(ctx)
+	}
 	return runOutput{stdout: f.raw}, nil
 }
-func (f *fakeModule) runPack(context.Context, string, string) (runOutput, error) {
+func (f *fakeModule) runPack(ctx context.Context, _, packDir string) (runOutput, error) {
+	if f.onPack != nil {
+		return f.onPack(ctx, packDir)
+	}
 	return runOutput{stdout: f.packRaw}, f.packErr
 }
 func (f *fakeModule) rulePacks() ([]rulePack, []string) { return f.packs, f.packWarnings }
@@ -436,5 +447,233 @@ func TestScanKeepsBundledResultsWhenPackFails(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("warnings = %v, want %q", raw.Warnings, want)
 		}
+	}
+}
+
+func TestScanSharesOneDeadlineAcrossInvocations(t *testing.T) {
+	var deadlines []time.Time
+	var packsRun []string
+	recordDeadline := func(ctx context.Context) time.Time {
+		t.Helper()
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("scan context has no deadline")
+		}
+		return deadline
+	}
+	module := &fakeModule{
+		enabled: true,
+		timeout: 50 * time.Millisecond,
+		packs: []rulePack{
+			{name: "a", dir: "/packs/a"},
+			{name: "b", dir: "/packs/b"},
+		},
+		onRun: func(ctx context.Context) (runOutput, error) {
+			deadlines = append(deadlines, recordDeadline(ctx))
+			return runOutput{stdout: []byte(`{"results":[]}`)}, nil
+		},
+		onPack: func(ctx context.Context, dir string) (runOutput, error) {
+			deadlines = append(deadlines, recordDeadline(ctx))
+			packsRun = append(packsRun, dir)
+			// A real invocation is killed at the shared deadline; waiting it
+			// out here proves the fake sees the same one.
+			<-ctx.Done()
+			return runOutput{timedOut: true}, nil
+		},
+	}
+	scanner := &Scanner{module: module, force: true}
+	raw, err := scanner.Scan(t.Context(), &sources.Workspace{Dir: "/repo"}, scanners.Options{})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(deadlines) != 2 {
+		t.Fatalf("invocations = %d, want the bundled run and one pack", len(deadlines))
+	}
+	if !deadlines[0].Equal(deadlines[1]) {
+		t.Errorf("deadlines differ: %s vs %s; the scan shares one budget", deadlines[0], deadlines[1])
+	}
+	if len(packsRun) != 1 {
+		t.Errorf("packs run = %v, want the deadline to stop after the first", packsRun)
+	}
+	if !strings.Contains(strings.Join(raw.Warnings, "\n"), "the scan deadline passed before every rule pack ran") {
+		t.Errorf("warnings = %v, want the shared-deadline warning", raw.Warnings)
+	}
+	if len(raw.Raw) == 0 {
+		t.Error("the bundled report was dropped")
+	}
+}
+
+func TestCanonicalPackRuleIDUsesLongestSuffix(t *testing.T) {
+	ids := []string{"foo", "bar.foo"}
+	tests := []struct {
+		checkID string
+		ids     []string
+		want    string
+	}{
+		{checkID: "foo", ids: ids, want: "foo"},
+		{checkID: "bar.foo", ids: ids, want: "bar.foo"},
+		{checkID: "rules.bar.foo", ids: ids, want: "bar.foo"},
+		{checkID: "x.bar.foo", ids: ids, want: "bar.foo"},
+		{checkID: "dir/foo", ids: ids, want: "foo"},
+		// No declared id matches: keep the last dotted segment, never a path.
+		{checkID: "../packs/mypack.rule", ids: nil, want: "rule"},
+		{checkID: "/abs/path/ruleid", ids: nil, want: "ruleid"},
+		{checkID: "", ids: ids, want: ""},
+	}
+	for _, tt := range tests {
+		if got := canonicalPackRuleID(tt.checkID, tt.ids); got != tt.want {
+			t.Errorf("canonicalPackRuleID(%q, %v) = %q, want %q", tt.checkID, tt.ids, got, tt.want)
+		}
+	}
+}
+
+func TestParseKeepsPackRuleIDDespiteBundledPrefix(t *testing.T) {
+	document := `{"results":[{"check_id":"rules.pack.rule","rule_pack":"custom",
+		"path":"/repo/app.py","start":{"line":1},
+		"extra":{"message":"m","severity":"WARNING","lines":"eval(x)"}}]}`
+	fs, _, err := parse([]byte(document), "/repo", goldenAsset())
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(fs) != 1 || fs[0].RuleID != "rules.pack.rule" || fs[0].RulePack != "custom" {
+		t.Fatalf("findings = %+v, want the pack id untouched", fs)
+	}
+}
+
+// packRulesFile renders a valid rules document declaring each id.
+func packRulesFile(ids ...string) string {
+	var b strings.Builder
+	b.WriteString("rules:\n")
+	for _, id := range ids {
+		fmt.Fprintf(&b, "  - id: %s\n    message: test\n    severity: WARNING\n    languages: [go]\n    pattern: foo()\n", id)
+	}
+	return b.String()
+}
+
+func writeTestFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("create directory for %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestRulePacksSkipRuleIDCollisions(t *testing.T) {
+	root := t.TempDir()
+	modules := filepath.Join(root, "modules")
+	rulesDir := filepath.Join(modules, "opengrep-"+Version, rulesDirName)
+	writeTestFile(t, filepath.Join(rulesDir, "go", "eval.yaml"), packRulesFile("bundled.eval"))
+
+	packsRoot := filepath.Join(root, packsDirName)
+	writeTestFile(t, filepath.Join(packsRoot, "alpha", "rules.yaml"), packRulesFile("alpha.rule"))
+	writeTestFile(t, filepath.Join(packsRoot, "beta", "rules.yaml"), packRulesFile("alpha.rule", "beta.rule"))
+	writeTestFile(t, filepath.Join(packsRoot, "gamma", "rules.yaml"), packRulesFile("bundled.eval", "gamma.rule"))
+	writeTestFile(t, filepath.Join(packsRoot, "delta", "rules.yaml"), packRulesFile("bundled.eval"))
+
+	packs, warnings := New(Config{DataDir: root, ModulesDir: modules}).rulePacks()
+	got := make(map[string][]string, len(packs))
+	for _, pack := range packs {
+		got[pack.name] = pack.ids
+	}
+	want := map[string][]string{
+		"alpha": {"alpha.rule"},
+		"beta":  {"beta.rule"},
+		"gamma": {"gamma.rule"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("packs = %v, want %v", got, want)
+	}
+	for name, ids := range want {
+		if !slices.Equal(got[name], ids) {
+			t.Errorf("pack %q ids = %v, want %v", name, got[name], ids)
+		}
+	}
+
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{
+		`rule pack "beta": skipping rule "alpha.rule"`,
+		`already provided by pack "alpha"`,
+		`rule pack "gamma": skipping rule "bundled.eval"`,
+		`already provided by the bundled rules`,
+		`skipping rule pack "delta"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings = %v, want %q", warnings, want)
+		}
+	}
+}
+
+func TestRulePackRejectsSymlinksAndSubdirectories(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(root, "outside.yaml")
+	writeTestFile(t, outside, packRulesFile("outside.rule"))
+
+	linked := filepath.Join(root, packsDirName, "linked")
+	if err := os.MkdirAll(linked, 0o700); err != nil {
+		t.Fatalf("create pack: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(linked, "rules.yaml")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	nested := filepath.Join(root, packsDirName, "nested")
+	writeTestFile(t, filepath.Join(nested, "rules.yaml"), packRulesFile("nested.rule"))
+	writeTestFile(t, filepath.Join(nested, "sub", "rules.yaml"), packRulesFile("nested.sub"))
+
+	packs, warnings := New(Config{DataDir: root}).rulePacks()
+	if len(packs) != 0 {
+		t.Fatalf("packs = %+v, want none", packs)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{`"linked"`, "not a regular file", `"nested"`, "subdirectories are not allowed"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings = %v, want %q", warnings, want)
+		}
+	}
+}
+
+func TestRulePackSymlinkedDirectoryIsWarned(t *testing.T) {
+	root := t.TempDir()
+	realPack := filepath.Join(root, packsDirName, "real")
+	writeTestFile(t, filepath.Join(realPack, "rules.yaml"), packRulesFile("real.rule"))
+	if err := os.Symlink(realPack, filepath.Join(root, packsDirName, "linked")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+
+	packs, warnings := New(Config{DataDir: root}).rulePacks()
+	if len(packs) != 1 || packs[0].name != "real" {
+		t.Fatalf("packs = %+v, want only the real pack", packs)
+	}
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, `"linked"`) || !strings.Contains(joined, "symlink") {
+		t.Errorf("warnings = %v, want a symlink warning for the linked pack", warnings)
+	}
+}
+
+func TestValidateRuleFileAcceptsFilesInPlaceOfLanguages(t *testing.T) {
+	const base = "id: r\nmessage: m\nseverity: WARNING\n"
+	tests := []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{name: "files instead of languages", body: base + "files: [\"**/*.go\"]\npattern: foo()\n"},
+		{name: "pattern-either", body: base + "languages: [go]\npattern-either:\n  - pattern: a()\n"},
+		{name: "taint sources and sinks", body: base + "languages: [go]\npattern-sources:\n  - pattern: source()\npattern-sinks:\n  - pattern: sink()\n"},
+		{name: "a lone exclusion is not a pattern", body: base + "languages: [go]\npattern-not: bar()\n", wantErr: true},
+		{name: "no target selector", body: base + "pattern: foo()\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := validateRuleFile([]byte(tt.body))
+			if tt.wantErr && err == nil {
+				t.Fatalf("validateRuleFile accepted %q", tt.body)
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("validateRuleFile rejected %q: %v", tt.body, err)
+			}
+		})
 	}
 }
