@@ -445,3 +445,69 @@ func TestRunNoGuardSkipsCheckAndExecs(t *testing.T) {
 		t.Fatalf("verdict does not name the escape hatch:\n%s", out.String())
 	}
 }
+
+// TestWriteReportUnpinnedCoverage: an unpinned match says which versions the
+// advisory covers, in the table and in the JSON alike.
+func TestWriteReportUnpinnedCoverage(t *testing.T) {
+	result := Result{
+		Verdict: Verdict{Blocked: true, Reason: "1 malicious-package advisory match(es), 3 without a pinned version"},
+		Matches: []PackageMatch{
+			{
+				Ecosystem: "npm",
+				Name:      "left-pad",
+				Source:    "arguments",
+				Advisory: malwaredb.Match{
+					ID:               "MAL-2026-0001",
+					Summary:          "Malicious releases of left-pad",
+					Unpinned:         true,
+					AffectedVersions: []string{"3.3.6", ">= 3.3.0 < 3.3.7"},
+				},
+			},
+			{
+				Ecosystem: "npm",
+				Name:      "every-version",
+				Source:    "arguments",
+				Advisory: malwaredb.Match{
+					ID:          "MAL-2026-0002",
+					Unpinned:    true,
+					AllVersions: true,
+				},
+			},
+			{
+				Ecosystem: "npm",
+				Name:      "pinned",
+				Version:   "1.0.0",
+				Source:    "arguments",
+				Advisory:  malwaredb.Match{ID: "MAL-2026-0003"},
+			},
+		},
+	}
+
+	var table bytes.Buffer
+	if err := WriteReport(&table, result, FormatTable); err != nil {
+		t.Fatalf("WriteReport: %v", err)
+	}
+	for _, want := range []string{
+		"— malicious versions: 3.3.6, >= 3.3.0 < 3.3.7; pin a version to check it",
+		"— all versions",
+	} {
+		if !strings.Contains(table.String(), want) {
+			t.Fatalf("table is missing %q:\n%s", want, table.String())
+		}
+	}
+	if n := strings.Count(table.String(), "pin a version to check it"); n != 1 {
+		t.Fatalf("table mentions pinning %d times, want only the versioned unpinned match:\n%s", n, table.String())
+	}
+
+	var jsonOut bytes.Buffer
+	if err := WriteReport(&jsonOut, result, FormatJSON); err != nil {
+		t.Fatalf("WriteReport: %v", err)
+	}
+	// encoding/json escapes < and >, so the range is checked by its parts;
+	// a consumer decodes the tag back to the readable form.
+	for _, want := range []string{`"affected_versions"`, `"all_versions": true`, `3.3.6`, `3.3.0`} {
+		if !strings.Contains(jsonOut.String(), want) {
+			t.Fatalf("JSON is missing %q:\n%s", want, jsonOut.String())
+		}
+	}
+}

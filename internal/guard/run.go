@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/ozerozdas/bastion/internal/malwaredb"
 )
@@ -104,8 +105,9 @@ func writeReportTable(w io.Writer, result Result) error {
 		if match.Advisory.Summary != "" {
 			summary = "  " + match.Advisory.Summary
 		}
-		if _, err := fmt.Fprintf(w, "  %s  %s %s (%s)%s\n",
-			match.Advisory.ID, match.Ecosystem, packageLabel(match.Name, match.Version), match.Source, summary); err != nil {
+		if _, err := fmt.Fprintf(w, "  %s  %s %s (%s)%s%s\n",
+			match.Advisory.ID, match.Ecosystem, packageLabel(match.Name, match.Version), match.Source, summary,
+			unpinnedCoverage(match.Advisory)); err != nil {
 			return fmt.Errorf("guard: write verdict: %w", err)
 		}
 	}
@@ -143,4 +145,20 @@ func packageLabel(name, version string) string {
 		return name
 	}
 	return name + "@" + version
+}
+
+// unpinnedCoverage tells a person which versions an unpinned match covers. A
+// pinned match was already checked at its version, so it adds nothing.
+func unpinnedCoverage(match malwaredb.Match) string {
+	if !match.Unpinned {
+		return ""
+	}
+	if match.AllVersions {
+		return " — all versions"
+	}
+	if len(match.AffectedVersions) > 0 {
+		return " — malicious versions: " + strings.Join(match.AffectedVersions, ", ") +
+			"; pin a version to check it"
+	}
+	return " — pin a version to check it"
 }
