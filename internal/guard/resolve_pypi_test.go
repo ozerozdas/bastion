@@ -957,6 +957,21 @@ func TestResolvePipDirectReferenceInRequirements(t *testing.T) {
 	}
 }
 
+// TestResolvePipDirectReferenceArgument covers the same form on the command
+// line, where a .tar.gz suffix used to route it to the local-path branch.
+func TestResolvePipDirectReferenceArgument(t *testing.T) {
+	got := Resolve("pip", t.TempDir(), []string{"install", "evil-pkg @ https://example.invalid/x.tar.gz"})
+	if len(got.Specs) != 0 || !got.Incomplete {
+		t.Fatalf("resolution = %+v, want incomplete with no specs", got)
+	}
+	if !containsSubstring(got.Unresolved, "a direct reference that is not a registry package") {
+		t.Fatalf("unresolved = %v, want the direct-reference reason", got.Unresolved)
+	}
+	if containsSubstring(got.Unresolved, "local path") {
+		t.Fatalf("unresolved = %v, must not name a local path", got.Unresolved)
+	}
+}
+
 // containsSubstring reports whether any entry contains want.
 func containsSubstring(list []string, want string) bool {
 	for _, item := range list {

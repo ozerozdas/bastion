@@ -396,6 +396,12 @@ func (st *pythonState) addInstallArgument(raw, dir string) {
 	if raw == "" {
 		return
 	}
+	// A PEP 508 direct reference (`name @ url`) can end in .tar.gz or .whl;
+	// catch it before the local-path test so the reason names it correctly.
+	if hasDirectReference(strings.Fields(raw)) {
+		st.addReason("a direct reference that is not a registry package")
+		return
+	}
 	if isLocalPythonPath(raw) {
 		st.addLocalProject(raw, dir)
 		return
