@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ozerozdas/bastion/internal/connections"
@@ -97,22 +98,50 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 		return fixplan.Verification{}, fmt.Errorf("%w: connection %d is %s, not github", ErrPullRequestUnsupported, asset.ConnectionID.Int64, kind)
 	}
 
-	// A second click while the branch scan is still queued or running returns
-	// the verification in flight instead of queueing another scan.
-	inFlight, ok, err := inFlightVerification(ctx, queries, assetID, ecosystem, pkg, target)
-	if err != nil {
-		return fixplan.Verification{}, err
-	}
-	if ok {
-		return inFlight, nil
-	}
-
+	// The pull request and its current head are resolved before anything is
+	// reused: a verification of a replaced pull request or of an older head
+	// commit is stale, and returning it would report the wrong diff.
 	record, ok, err := recordedPullRequest(ctx, queries, assetID, ecosystem, pkg, target)
 	if err != nil {
 		return fixplan.Verification{}, err
 	}
 	if !ok {
 		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s", ErrVerificationNoPullRequest, ecosystem, pkg, target)
+	}
+	owner, name, err := splitRepo(asset.Ref)
+	if err != nil {
+		return fixplan.Verification{}, err
+	}
+	token, err := s.tokens.ConnectionToken(ctx, asset.ConnectionID.Int64)
+	if err != nil {
+		return fixplan.Verification{}, fmt.Errorf("reports: resolve the GitHub token of asset %d: %w", assetID, err)
+	}
+	client, err := s.newGitHub(token)
+	if err != nil {
+		return fixplan.Verification{}, fmt.Errorf("%w: %w", connections.ErrUpstream, err)
+	}
+	headSHA, err := client.ResolveSHA(ctx, owner, name, record.Branch)
+	if err != nil {
+		return fixplan.Verification{}, fmt.Errorf("%w: resolve %s@%s: %w", connections.ErrUpstream, asset.Ref, record.Branch, err)
+	}
+
+	// The check, the queue and the record are one step: without the lock two
+	// concurrent requests both see no verification in flight and both queue a
+	// scan. bastion runs as a single local process, so an in-process lock is
+	// enough.
+	lock := s.verificationLock(assetID, ecosystem, pkg, target)
+	lock.Lock()
+	defer lock.Unlock()
+
+	// A second click while the branch scan is still queued or running returns
+	// the verification in flight instead of queueing another scan — but only
+	// when it is the same pull request at the same head commit.
+	inFlight, ok, err := inFlightVerification(ctx, queries, assetID, ecosystem, pkg, target, record.Number, headSHA)
+	if err != nil {
+		return fixplan.Verification{}, err
+	}
+	if ok {
+		return inFlight, nil
 	}
 
 	// The baseline is the asset's current default-branch scan: the fix plan and
@@ -150,23 +179,6 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s has no open findings left", ErrPullRequestStep, ecosystem, pkg, target)
 	}
 
-	owner, name, err := splitRepo(asset.Ref)
-	if err != nil {
-		return fixplan.Verification{}, err
-	}
-	token, err := s.tokens.ConnectionToken(ctx, asset.ConnectionID.Int64)
-	if err != nil {
-		return fixplan.Verification{}, fmt.Errorf("reports: resolve the GitHub token of asset %d: %w", assetID, err)
-	}
-	client, err := s.newGitHub(token)
-	if err != nil {
-		return fixplan.Verification{}, fmt.Errorf("%w: %w", connections.ErrUpstream, err)
-	}
-	headSHA, err := client.ResolveSHA(ctx, owner, name, record.Branch)
-	if err != nil {
-		return fixplan.Verification{}, fmt.Errorf("%w: resolve %s@%s: %w", connections.ErrUpstream, asset.Ref, record.Branch, err)
-	}
-
 	scanID, err := s.scans.EnqueueRef(ctx, assetID, store.ScanTriggerVerify, headSHA)
 	if err != nil {
 		return fixplan.Verification{}, fmt.Errorf("reports: queue the verification scan of asset %d: %w", assetID, err)
@@ -202,8 +214,10 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 
 // inFlightVerification finds a recorded verification of the step whose branch
 // scan is still queued or running. It is what a repeated verify returns, so a
-// double click never queues two scans of the same branch.
-func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID int64, ecosystem, pkg, target string) (fixplan.Verification, bool, error) {
+// double click never queues two scans of the same branch. Only the same pull
+// request at the same head commit counts: a replaced pull request or a new head
+// commit needs a fresh scan of the current head.
+func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID int64, ecosystem, pkg, target string, pullNumber int64, headSHA string) (fixplan.Verification, bool, error) {
 	rows, err := queries.ListFixPlanVerifications(ctx, assetID)
 	if err != nil {
 		return fixplan.Verification{}, false, fmt.Errorf("reports: list fix plan verifications: %w", err)
@@ -213,7 +227,10 @@ func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID 
 		if stepKey(row.Ecosystem, row.Package, row.Target) != key {
 			continue
 		}
-		if row.ScanStatus != store.ScanStatusQueued && row.ScanStatus != "running" {
+		if row.PullNumber != pullNumber || row.HeadSha != headSHA {
+			continue
+		}
+		if row.ScanStatus != store.ScanStatusQueued && row.ScanStatus != store.ScanStatusRunning {
 			continue
 		}
 		return fixplan.Verification{
@@ -226,6 +243,15 @@ func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID 
 		}, true, nil
 	}
 	return fixplan.Verification{}, false, nil
+}
+
+// verificationLock returns the mutex that serializes verifications of one
+// asset's step. Entries live for the process lifetime; there is one per asset
+// and step, so the map stays as small as the plans the server has served.
+func (s *Service) verificationLock(assetID int64, ecosystem, pkg, target string) *sync.Mutex {
+	key := fmt.Sprintf("%d/%s", assetID, stepKey(ecosystem, pkg, target))
+	lock, _ := s.verifyLocks.LoadOrStore(key, &sync.Mutex{})
+	return lock.(*sync.Mutex)
 }
 
 // recordedPullRequest finds the pull request recorded for one step, by the same
@@ -284,7 +310,8 @@ func (s *Service) attachVerifications(ctx context.Context, asset sqlcdb.Asset, p
 	if len(plan.Steps) == 0 {
 		return
 	}
-	rows, err := sqlcdb.New(s.db).ListFixPlanVerifications(ctx, asset.ID)
+	queries := sqlcdb.New(s.db)
+	rows, err := queries.ListFixPlanVerifications(ctx, asset.ID)
 	if err != nil {
 		slog.Warn("could not read the fix plan verifications", "asset", asset.ID, "error", err)
 		return
@@ -303,8 +330,12 @@ func (s *Service) attachVerifications(ctx context.Context, asset sqlcdb.Asset, p
 			// The step is gone from the plan (its findings closed elsewhere, or
 			// the target changed), so the verification can never land again.
 			// Drop it, or a re-verify of a later step with the same key would
-			// start from a stale row.
-			if err := sqlcdb.New(s.db).DeleteFixPlanVerification(ctx, sqlcdb.DeleteFixPlanVerificationParams{
+			// start from a stale row. A scan still queued or running is left
+			// alone: it has not settled, and the next read can drop it.
+			if row.ScanStatus == store.ScanStatusQueued || row.ScanStatus == store.ScanStatusRunning {
+				continue
+			}
+			if err := queries.DeleteFixPlanVerification(ctx, sqlcdb.DeleteFixPlanVerificationParams{
 				AssetID:   asset.ID,
 				Ecosystem: row.Ecosystem,
 				Package:   row.Package,

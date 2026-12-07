@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/ozerozdas/bastion/internal/epss"
@@ -40,6 +41,11 @@ type Service struct {
 	// scans queues the branch scan a fix plan verification runs (#207). Nil
 	// means the verify endpoint answers "not configured".
 	scans ScanEnqueuer
+	// verifyLocks serializes the check-and-queue of a fix plan verification per
+	// asset and step. bastion is one local process behind the serve lock, so an
+	// in-process lock is enough; without it two concurrent clicks both see no
+	// verification and both queue a scan.
+	verifyLocks sync.Map // map[string]*sync.Mutex
 }
 
 // EPSSLookup resolves a CVE to its EPSS prediction. *epss.Service implements
