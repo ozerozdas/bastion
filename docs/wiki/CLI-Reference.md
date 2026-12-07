@@ -203,7 +203,9 @@ Before npm runs, the guard:
 2. **Resolves what would install.** `install`/`i`/`add` and `update`/`up`/`upgrade`
    use the package arguments; without arguments, and for `ci`, every package in
    `package-lock.json` (transitive dependencies included) plus any
-   `package.json` dependency the lockfile does not pin. A package named without
+   `package.json` dependency the lockfile does not pin; with no usable
+   `package-lock.json` the transitive set is invisible, so the resolution is
+   incomplete (as for pnpm, yarn and bun). A package named without
    an exact version is matched against every advisory for that name, and the
    report then says what the advisory covers
    (`— malicious versions: 3.3.6, >= 3.3.0 < 3.3.7; pin a version to check it`,

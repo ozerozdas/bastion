@@ -247,8 +247,8 @@ func ResolveNPM(dir string, args []string) Resolution {
 			return Resolution{Command: command, Unresolved: ambiguousReason, Incomplete: ambiguous}
 		}
 		result := resolveFromProject(dir, command)
-		result.Unresolved = ambiguousReason
-		result.Incomplete = ambiguous
+		result.Unresolved = append(result.Unresolved, ambiguousReason...)
+		result.Incomplete = result.Incomplete || ambiguous
 		return result
 	}
 
@@ -259,8 +259,8 @@ func ResolveNPM(dir string, args []string) Resolution {
 		}
 		// A bare install: the packages come from the manifest in front of us.
 		result := resolveFromProject(dir, command)
-		result.Unresolved = ambiguousReason
-		result.Incomplete = ambiguous
+		result.Unresolved = append(result.Unresolved, ambiguousReason...)
+		result.Incomplete = result.Incomplete || ambiguous
 		return result
 	}
 	return Resolution{
@@ -637,7 +637,16 @@ func resolveFromProject(dir, command string) Resolution {
 	if !ok {
 		return res
 	}
-	return projectResolution(command, manifest, readLockfilePins(dir))
+	pins := readLockfilePins(dir)
+	res = projectResolution(command, manifest, pins)
+	// Same rule as pnpm/yarn/bun: without lockfile pins the transitive set is
+	// invisible, so a manifest with dependencies is not a complete resolution.
+	if len(pins) == 0 && len(manifestDependencies(manifest)) > 0 {
+		res.Unresolved = append(res.Unresolved,
+			"the npm lockfile is missing, unreadable or pins no packages, so transitive dependencies are not checked")
+		res.Incomplete = true
+	}
+	return res
 }
 
 // projectResolution lists every package a project installs: each package the
