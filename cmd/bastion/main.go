@@ -23,13 +23,18 @@ func main() {
 }
 
 // exitCode maps a command error onto the process status: 2 when a --fail-on
-// threshold was breached, so CI can tell findings from a broken scan, and 1
-// for every other error.
+// threshold was breached, so CI can tell findings from a broken scan, 3 when
+// the install-time guard blocked a package manager, and 1 for every other
+// error.
 func exitCode(err error) int {
-	if errors.Is(err, errFailOn) {
+	switch {
+	case errors.Is(err, errFailOn):
 		return 2
+	case errors.Is(err, errGuardBlock):
+		return 3
+	default:
+		return 1
 	}
-	return 1
 }
 
 // rootOptions holds the process configuration shared by every subcommand. The
