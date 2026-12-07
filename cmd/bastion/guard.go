@@ -68,17 +68,17 @@ func newGuardInventoryCmd(opts *rootOptions) *cobra.Command {
 
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table or json")
 	cmd.Flags().StringVar(&extensionsRoot, "extensions-root", "",
-		"VS Code-family extensions directory (default: <home>/.vscode/extensions)")
+		"read one extensions directory, labelled \"custom\" (default: VS Code, Cursor, Windsurf and VSCodium under <home>)")
 	return cmd
 }
 
 // guardInventoryDeps is everything the inventory reads. Tests point it at a
 // fixture home, a fixed clock and a fake matcher instead of the real machine.
 type guardInventoryDeps struct {
-	extensionsRoot string
-	mcpPaths       []string
-	matcher        guard.Matcher
-	index          malwaredb.Status
+	editorRoots []guard.EditorRoot
+	mcpPaths    []string
+	matcher     guard.Matcher
+	index       malwaredb.Status
 	// now is the clock staleness is measured against, so a test can age the
 	// index without touching the cache.
 	now time.Time
@@ -100,17 +100,20 @@ func newGuardInventoryDeps(opts *rootOptions, extensionsRoot string) (guardInven
 	if err != nil {
 		return guardInventoryDeps{}, fmt.Errorf("guard inventory: resolve working directory: %w", err)
 	}
+	var editorRoots []guard.EditorRoot
 	if extensionsRoot == "" {
-		extensionsRoot = filepath.Join(home, ".vscode", "extensions")
+		editorRoots = guard.DefaultEditorRoots(home)
+	} else {
+		editorRoots = []guard.EditorRoot{{Editor: guard.EditorCustom, Path: extensionsRoot}}
 	}
 
 	service := newMalwareIndexService(opts.paths)
 	return guardInventoryDeps{
-		extensionsRoot: extensionsRoot,
-		mcpPaths:       guardMCPPaths(home, configDir, cwd),
-		matcher:        service,
-		index:          service.Snapshot(),
-		now:            time.Now(),
+		editorRoots: editorRoots,
+		mcpPaths:    guardMCPPaths(home, configDir, cwd),
+		matcher:     service,
+		index:       service.Snapshot(),
+		now:         time.Now(),
 	}, nil
 }
 
@@ -138,7 +141,7 @@ func guardMCPPaths(home, configDir, cwd string) []string {
 // runGuardInventory reads the inventory and matches every resolved entry
 // against the index. It never touches the network.
 func runGuardInventory(ctx context.Context, deps guardInventoryDeps) (guard.InventoryReport, error) {
-	entries := guard.ReadEditors(deps.extensionsRoot)
+	entries, scanned := guard.ScanEditors(deps.editorRoots)
 	entries = append(entries, guard.ReadMCPServers(deps.mcpPaths)...)
 
 	records, err := guard.MatchInventory(ctx, deps.matcher, entries)
@@ -147,7 +150,7 @@ func runGuardInventory(ctx context.Context, deps guardInventoryDeps) (guard.Inve
 	}
 
 	report := guard.InventoryReport{
-		ExtensionsRoot: deps.extensionsRoot,
+		ExtensionRoots: scanned,
 		IndexEnabled:   deps.index.Enabled,
 		Entries:        records,
 	}
@@ -175,7 +178,7 @@ func writeGuardInventoryJSON(w io.Writer, report guard.InventoryReport) error {
 }
 
 // writeGuardInventoryTable prints the report as one table after a short index
-// and extensions-root header.
+// header and one line per scanned editor root.
 func writeGuardInventoryTable(w io.Writer, report guard.InventoryReport) error {
 	indexLine := "malware index: off (entries cannot be matched)"
 	switch {
@@ -187,17 +190,30 @@ func writeGuardInventoryTable(w io.Writer, report guard.InventoryReport) error {
 	case report.IndexEnabled:
 		indexLine = "malware index: on, no cached index (entries are unchecked)"
 	}
-	if _, err := fmt.Fprintf(w, "%s\nextensions: %s\n\n", indexLine, report.ExtensionsRoot); err != nil {
+	if _, err := fmt.Fprintln(w, indexLine); err != nil {
+		return fmt.Errorf("write guard inventory: %w", err)
+	}
+	if len(report.ExtensionRoots) == 0 {
+		if _, err := fmt.Fprintln(w, "extensions: none found"); err != nil {
+			return fmt.Errorf("write guard inventory: %w", err)
+		}
+	}
+	for _, root := range report.ExtensionRoots {
+		if _, err := fmt.Fprintf(w, "extensions: %s %s\n", root.Editor, root.Path); err != nil {
+			return fmt.Errorf("write guard inventory: %w", err)
+		}
+	}
+	if _, err := fmt.Fprintln(w); err != nil {
 		return fmt.Errorf("write guard inventory: %w", err)
 	}
 
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "KIND\tNAME\tVERSION\tENABLED\tSTATUS\tSOURCE"); err != nil {
+	if _, err := fmt.Fprintln(table, "KIND\tEDITOR\tNAME\tVERSION\tENABLED\tSTATUS\tSOURCE"); err != nil {
 		return fmt.Errorf("write guard inventory: %w", err)
 	}
 	for _, record := range report.Entries {
-		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			record.Kind, record.Name, record.Version, inventoryEnabled(record), inventoryStatus(record, report.IndexStale), record.Source); err != nil {
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			record.Kind, record.Editor, record.Name, record.Version, inventoryEnabled(record), inventoryStatus(record, report.IndexStale), record.Source); err != nil {
 			return fmt.Errorf("write guard inventory: %w", err)
 		}
 	}

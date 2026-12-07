@@ -57,21 +57,58 @@ type extensionPackage struct {
 	Version   string `json:"version"`
 }
 
-// ReadEditors lists the VS Code-family extensions installed under root,
-// enabled and disabled alike. It reads <root>/extensions.json for the
+// DefaultEditorRoots returns the Code-family editors' extensions directories
+// under home, in report order: VS Code, Cursor, Windsurf and VSCodium. An
+// editor whose directory is absent is simply not installed; ScanEditors skips
+// it rather than reporting it.
+func DefaultEditorRoots(home string) []EditorRoot {
+	if home == "" {
+		return nil
+	}
+	return []EditorRoot{
+		{Editor: EditorVSCode, Path: filepath.Join(home, ".vscode", "extensions")},
+		{Editor: EditorCursor, Path: filepath.Join(home, ".cursor", "extensions")},
+		{Editor: EditorWindsurf, Path: filepath.Join(home, ".windsurf", "extensions")},
+		{Editor: EditorVSCodium, Path: filepath.Join(home, ".vscode-oss", "extensions")},
+	}
+}
+
+// ScanEditors reads every root that exists and returns the entries together
+// with the roots it read, in input order. A missing root is skipped silently:
+// an editor the user does not have installed is not a reportable problem. The
+// budgets and path rules of ReadEditors apply unchanged, per root.
+func ScanEditors(roots []EditorRoot) (entries []InventoryEntry, scanned []EditorRoot) {
+	entries = make([]InventoryEntry, 0)
+	scanned = make([]EditorRoot, 0, len(roots))
+	for _, root := range roots {
+		if root.Path == "" {
+			continue
+		}
+		info, err := os.Stat(root.Path)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		scanned = append(scanned, root)
+		entries = append(entries, ReadEditors(root)...)
+	}
+	return entries, scanned
+}
+
+// ReadEditors lists the VS Code-family extensions installed in one editor
+// root, enabled and disabled alike. It reads <root>/extensions.json for the
 // installed set and each extension's package.json for the authoritative
-// publisher, name and version.
+// publisher, name and version; every entry carries the editor it came from.
 //
 // A missing or malformed file yields no entries rather than an error: the
 // inventory is best-effort and a wrong default path must read as "not found".
 // A disabled extension stays in the report (with Enabled false) because it is
 // still on disk and a scan that hid it would understate what is installed.
 // Nothing is executed.
-func ReadEditors(root string) []InventoryEntry {
-	if root == "" {
+func ReadEditors(root EditorRoot) []InventoryEntry {
+	if root.Path == "" {
 		return nil
 	}
-	data, ok := readCapped(filepath.Join(root, "extensions.json"), maxManifestBytes)
+	data, ok := readCapped(filepath.Join(root.Path, "extensions.json"), maxManifestBytes)
 	if !ok {
 		return nil
 	}
@@ -90,7 +127,7 @@ func ReadEditors(root string) []InventoryEntry {
 		version := record.Version
 
 		if rel := record.extensionDir(); rel != "" {
-			if manifest, ok := readExtensionPackage(root, rel); ok {
+			if manifest, ok := readExtensionPackage(root.Path, rel); ok {
 				if manifest.Publisher != "" {
 					publisher = manifest.Publisher
 				}
@@ -114,7 +151,8 @@ func ReadEditors(root string) []InventoryEntry {
 		enabled := !record.disabled()
 		out = append(out, InventoryEntry{
 			Kind:      KindExtension,
-			Source:    root,
+			Editor:    root.Editor,
+			Source:    root.Path,
 			Ecosystem: EcosystemVSCode,
 			Name:      identifier,
 			Version:   version,

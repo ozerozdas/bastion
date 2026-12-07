@@ -119,11 +119,14 @@ scripting. First thing to run when something is wrong — see [Troubleshooting](
 Lists what is installed on this machine and matches each entry against the local
 malware index:
 
-- **Editor extensions** — the extensions under a VS Code-family `extensions`
-  directory (VS Code, Cursor, Windsurf, VSCodium), enabled and disabled alike.
-  Each extension's `package.json` supplies its publisher, name and version; the
-  `extensions.json` entry says whether the extension is enabled, so a disabled
-  extension is still listed rather than hidden.
+- **Editor extensions** — the extensions under every installed editor's
+  `extensions` directory: VS Code (`~/.vscode/extensions`), Cursor
+  (`~/.cursor/extensions`), Windsurf (`~/.windsurf/extensions`) and VSCodium
+  (`~/.vscode-oss/extensions`). A missing directory is skipped silently, so an
+  editor that is not installed adds nothing to the report. Each row names the
+  editor it came from. Extensions are listed enabled and disabled alike: each
+  extension's `package.json` supplies its publisher, name and version, while the
+  `extensions.json` entry says whether it is enabled.
 - **MCP servers** — the `mcpServers` entries in Claude Desktop's
   `claude_desktop_config.json`, the project's `./.mcp.json`, `~/.cursor/mcp.json`
   and `~/.codeium/windsurf/mcp_config.json`. Only `command` and `args` are read;
@@ -137,7 +140,12 @@ never executes an extension or an MCP server.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--format` | `table` | `table` or `json` |
-| `--extensions-root DIR` | `<home>/.vscode/extensions` | Extensions directory to read |
+| `--extensions-root DIR` | every editor root above | Read one custom extensions directory instead, labelled `custom` |
+
+The table has an `EDITOR` column, and each JSON entry carries an `editor` field
+(empty for MCP rows, which are not tied to an editor root). Both formats list the
+extension roots that were actually scanned (`extension_roots` in the JSON); a
+root that does not exist is not listed.
 
 The report says `clean` for a package the cached index checked and names the
 `MAL-…` advisories it matched; `unchecked` means the index is off or has no cache,

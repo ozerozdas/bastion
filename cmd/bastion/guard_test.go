@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ozerozdas/bastion/internal/guard"
 	"github.com/ozerozdas/bastion/internal/malwaredb"
 )
 
@@ -29,7 +30,12 @@ func (f fakeGuardMatcher) MatchPackage(_ context.Context, ecosystem, name, versi
 // paths use forward slashes so the golden file is the same on every OS.
 func guardFixtureDeps() guardInventoryDeps {
 	return guardInventoryDeps{
-		extensionsRoot: "../../testdata/guard/home/.vscode/extensions",
+		editorRoots: []guard.EditorRoot{
+			{Editor: guard.EditorVSCode, Path: "../../testdata/guard/home/.vscode/extensions"},
+			{Editor: guard.EditorCursor, Path: "../../testdata/guard/home/.cursor/extensions"},
+			{Editor: guard.EditorWindsurf, Path: "../../testdata/guard/home/.windsurf/extensions"},
+			{Editor: guard.EditorVSCodium, Path: "../../testdata/guard/home/.vscode-oss/extensions"},
+		},
 		mcpPaths: []string{
 			"../../testdata/guard/home/claude_desktop_config.json",
 			"../../testdata/guard/home/.mcp.json",
@@ -89,6 +95,8 @@ func TestGuardInventoryTable(t *testing.T) {
 
 	for _, want := range []string{
 		"malware index: on, built 2026-12-01T10:00:00Z",
+		"EDITOR",
+		"cursor.tool",
 		"evil.publisher",
 		"2.0.0",
 		"MAL-2026-0003",
@@ -106,6 +114,32 @@ func TestGuardInventoryTable(t *testing.T) {
 	}
 }
 
+func TestGuardInventoryTableListsScannedRoots(t *testing.T) {
+	report, err := runGuardInventory(context.Background(), guardFixtureDeps())
+	if err != nil {
+		t.Fatalf("runGuardInventory: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := writeGuardInventoryTable(&out, report); err != nil {
+		t.Fatalf("writeGuardInventoryTable: %v", err)
+	}
+
+	for _, want := range []string{
+		"extensions: vscode ../../testdata/guard/home/.vscode/extensions\n",
+		"extensions: cursor ../../testdata/guard/home/.cursor/extensions\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("table is missing scanned root %q:\n%s", want, out.String())
+		}
+	}
+	for _, missing := range []string{"extensions: windsurf", "extensions: vscodium"} {
+		if strings.Contains(out.String(), missing) {
+			t.Fatalf("table lists the missing root %q:\n%s", missing, out.String())
+		}
+	}
+}
+
 func TestGuardInventoryTableShowsDisabledState(t *testing.T) {
 	report, err := runGuardInventory(context.Background(), guardFixtureDeps())
 	if err != nil {
@@ -119,9 +153,9 @@ func TestGuardInventoryTableShowsDisabledState(t *testing.T) {
 
 	for _, line := range strings.Split(out.String(), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 4 && fields[1] == "disabled.ext" {
-			if fields[3] != "no" {
-				t.Fatalf("disabled.ext ENABLED column = %q, want \"no\":\n%s", fields[3], out.String())
+		if len(fields) >= 5 && fields[2] == "disabled.ext" {
+			if fields[4] != "no" {
+				t.Fatalf("disabled.ext ENABLED column = %q, want \"no\":\n%s", fields[4], out.String())
 			}
 			return
 		}
@@ -158,8 +192,8 @@ func TestGuardInventoryStaleIndex(t *testing.T) {
 	}
 	for _, line := range strings.Split(table, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 5 && fields[1] == "clean.ext" && fields[4] != "stale" {
-			t.Fatalf("an unmatched entry on a stale index shows %q, want \"stale\":\n%s", fields[4], table)
+		if len(fields) >= 6 && fields[2] == "clean.ext" && fields[5] != "stale" {
+			t.Fatalf("an unmatched entry on a stale index shows %q, want \"stale\":\n%s", fields[5], table)
 		}
 	}
 }
@@ -174,11 +208,10 @@ func TestGuardInventoryNeverPrintsMCPArgumentValues(t *testing.T) {
 	}
 
 	deps := guardInventoryDeps{
-		extensionsRoot: t.TempDir(),
-		mcpPaths:       []string{config},
-		matcher:        fakeGuardMatcher{hits: map[string][]malwaredb.Match{}},
-		index:          malwaredb.Status{Enabled: true, BuiltAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
-		now:            time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
+		mcpPaths: []string{config},
+		matcher:  fakeGuardMatcher{hits: map[string][]malwaredb.Match{}},
+		index:    malwaredb.Status{Enabled: true, BuiltAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
+		now:      time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
 	}
 	report, err := runGuardInventory(context.Background(), deps)
 	if err != nil {

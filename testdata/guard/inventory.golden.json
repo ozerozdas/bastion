@@ -1,5 +1,14 @@
 {
-  "extensions_root": "../../testdata/guard/home/.vscode/extensions",
+  "extension_roots": [
+    {
+      "editor": "vscode",
+      "path": "../../testdata/guard/home/.vscode/extensions"
+    },
+    {
+      "editor": "cursor",
+      "path": "../../testdata/guard/home/.cursor/extensions"
+    }
+  ],
   "index_enabled": true,
   "index_built_at": "2026-12-01T10:00:00Z",
   "index_stale": false,
@@ -7,6 +16,7 @@
   "entries": [
     {
       "kind": "extension",
+      "editor": "vscode",
       "source": "../../testdata/guard/home/.vscode/extensions",
       "name": "clean.ext",
       "version": "1.2.3",
@@ -16,6 +26,7 @@
     },
     {
       "kind": "extension",
+      "editor": "vscode",
       "source": "../../testdata/guard/home/.vscode/extensions",
       "name": "disabled.ext",
       "version": "1.0.0",
@@ -25,6 +36,7 @@
     },
     {
       "kind": "extension",
+      "editor": "vscode",
       "source": "../../testdata/guard/home/.vscode/extensions",
       "name": "evil.publisher",
       "version": "2.0.0",
@@ -37,6 +49,16 @@
           "summary": "Malicious VS Code extension"
         }
       ]
+    },
+    {
+      "kind": "extension",
+      "editor": "cursor",
+      "source": "../../testdata/guard/home/.cursor/extensions",
+      "name": "cursor.tool",
+      "version": "0.5.0",
+      "ecosystem": "VSCode",
+      "enabled": true,
+      "checked": true
     },
     {
       "kind": "mcp",

@@ -15,6 +15,11 @@ func fixtureExtensionRoot() string {
 	return filepath.Join(fixtureHome, ".vscode", "extensions")
 }
 
+// editorRoot wraps a directory in the editor shape ReadEditors takes.
+func editorRoot(path string) EditorRoot {
+	return EditorRoot{Editor: EditorVSCode, Path: path}
+}
+
 func fixtureMCPPaths() []string {
 	return []string{
 		filepath.Join(fixtureHome, "claude_desktop_config.json"),
@@ -26,23 +31,69 @@ func fixtureMCPPaths() []string {
 
 func TestReadEditors(t *testing.T) {
 	root := fixtureExtensionRoot()
-	entries := ReadEditors(root)
+	entries := ReadEditors(editorRoot(root))
 
 	want := []InventoryEntry{
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "clean.ext", Version: "1.2.3", Enabled: boolPtr(true)},
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "disabled.ext", Version: "1.0.0", Enabled: boolPtr(false)},
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "evil.publisher", Version: "2.0.0", Enabled: boolPtr(true)},
+		{Kind: KindExtension, Editor: EditorVSCode, Source: root, Ecosystem: EcosystemVSCode, Name: "clean.ext", Version: "1.2.3", Enabled: boolPtr(true)},
+		{Kind: KindExtension, Editor: EditorVSCode, Source: root, Ecosystem: EcosystemVSCode, Name: "disabled.ext", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Editor: EditorVSCode, Source: root, Ecosystem: EcosystemVSCode, Name: "evil.publisher", Version: "2.0.0", Enabled: boolPtr(true)},
 	}
 	if !reflect.DeepEqual(entries, want) {
 		t.Fatalf("entries = %+v, want %+v", entries, want)
 	}
 }
 
+func TestDefaultEditorRoots(t *testing.T) {
+	home := filepath.Join("home", "user")
+	want := []EditorRoot{
+		{Editor: EditorVSCode, Path: filepath.Join(home, ".vscode", "extensions")},
+		{Editor: EditorCursor, Path: filepath.Join(home, ".cursor", "extensions")},
+		{Editor: EditorWindsurf, Path: filepath.Join(home, ".windsurf", "extensions")},
+		{Editor: EditorVSCodium, Path: filepath.Join(home, ".vscode-oss", "extensions")},
+	}
+	if roots := DefaultEditorRoots(home); !reflect.DeepEqual(roots, want) {
+		t.Fatalf("roots = %+v, want %+v", roots, want)
+	}
+	if roots := DefaultEditorRoots(""); len(roots) != 0 {
+		t.Fatalf("roots = %+v, want none without a home", roots)
+	}
+}
+
+func TestScanEditorsSkipsMissingRoots(t *testing.T) {
+	roots := DefaultEditorRoots(fixtureHome)
+	entries, scanned := ScanEditors(roots)
+
+	// Only the editors whose root exists are reported: the fixture home has
+	// VS Code and Cursor installed, and no Windsurf or VSCodium directory.
+	wantScanned := roots[:2]
+	if !reflect.DeepEqual(scanned, wantScanned) {
+		t.Fatalf("scanned = %+v, want %+v", scanned, wantScanned)
+	}
+	if len(entries) != 4 {
+		t.Fatalf("entries = %+v, want the three VS Code and one Cursor extension", entries)
+	}
+	for _, entry := range entries {
+		if entry.Editor == "" {
+			t.Fatalf("entry %+v has no editor", entry)
+		}
+	}
+	if entries[3].Editor != EditorCursor || entries[3].Name != "cursor.tool" {
+		t.Fatalf("entries[3] = %+v, want the Cursor extension", entries[3])
+	}
+}
+
+func TestScanEditorsEmptyWhenNoRootExists(t *testing.T) {
+	entries, scanned := ScanEditors(DefaultEditorRoots(t.TempDir()))
+	if len(entries) != 0 || len(scanned) != 0 {
+		t.Fatalf("entries = %+v, scanned = %+v, want none", entries, scanned)
+	}
+}
+
 func TestReadEditorsMissingOrMalformedIsEmpty(t *testing.T) {
-	if entries := ReadEditors(filepath.Join(t.TempDir(), "absent")); len(entries) != 0 {
+	if entries := ReadEditors(editorRoot(filepath.Join(t.TempDir(), "absent"))); len(entries) != 0 {
 		t.Fatalf("missing root yielded %+v, want none", entries)
 	}
-	if entries := ReadEditors(""); len(entries) != 0 {
+	if entries := ReadEditors(EditorRoot{}); len(entries) != 0 {
 		t.Fatalf("empty root yielded %+v, want none", entries)
 	}
 
@@ -50,7 +101,7 @@ func TestReadEditorsMissingOrMalformedIsEmpty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "extensions.json"), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if entries := ReadEditors(root); len(entries) != 0 {
+	if entries := ReadEditors(editorRoot(root)); len(entries) != 0 {
 		t.Fatalf("malformed extensions.json yielded %+v, want none", entries)
 	}
 }
@@ -68,7 +119,7 @@ func TestReadEditorsFallsBackWhenManifestIsOversized(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries := ReadEditors(root)
+	entries := ReadEditors(editorRoot(root))
 	if len(entries) != 1 {
 		t.Fatalf("entries = %+v, want the extensions.json fallback", entries)
 	}
@@ -94,7 +145,7 @@ func TestReadEditorsRejectsEscapingExtensionDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries := ReadEditors(root)
+	entries := ReadEditors(editorRoot(root))
 	if len(entries) != 1 || entries[0].Name != "real.ext" || entries[0].Version != "1.0.0" {
 		t.Fatalf("entries = %+v, want the identifier fallback and no read outside root", entries)
 	}
@@ -113,13 +164,13 @@ func TestReadEditorsListsDisabledWithState(t *testing.T) {
 	// A disabled extension is still on disk: it stays in the report with its
 	// state, and only an entry without a usable identifier is dropped.
 	want := []InventoryEntry{
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "off.enabled", Version: "1.0.0", Enabled: boolPtr(false)},
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "off.ext", Version: "1.0.0", Enabled: boolPtr(false)},
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "offmeta.ext", Version: "1.0.0", Enabled: boolPtr(false)},
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "on.ext", Version: "1.0.0", Enabled: boolPtr(true)},
+		{Kind: KindExtension, Editor: EditorVSCode, Source: root, Ecosystem: EcosystemVSCode, Name: "off.enabled", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Editor: EditorVSCode, Source: root, Ecosystem: EcosystemVSCode, Name: "off.ext", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Editor: EditorVSCode, Source: root, Ecosystem: EcosystemVSCode, Name: "offmeta.ext", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Editor: EditorVSCode, Source: root, Ecosystem: EcosystemVSCode, Name: "on.ext", Version: "1.0.0", Enabled: boolPtr(true)},
 	}
-	if !reflect.DeepEqual(ReadEditors(root), want) {
-		t.Fatalf("entries = %+v, want %+v", ReadEditors(root), want)
+	if !reflect.DeepEqual(ReadEditors(editorRoot(root)), want) {
+		t.Fatalf("entries = %+v, want %+v", ReadEditors(editorRoot(root)), want)
 	}
 }
 

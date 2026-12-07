@@ -40,6 +40,26 @@ const (
 	KindMCP       = "mcp"
 )
 
+// Editor names for the Code-family editors the inventory reads. They are the
+// stable identifiers the table and JSON report carry, independent of the
+// editor's marketing name.
+const (
+	EditorVSCode   = "vscode"
+	EditorCursor   = "cursor"
+	EditorWindsurf = "windsurf"
+	EditorVSCodium = "vscodium"
+	// EditorCustom labels a root the user passed with --extensions-root.
+	EditorCustom = "custom"
+)
+
+// EditorRoot is one editor's extensions directory.
+type EditorRoot struct {
+	// Editor is one of the Editor constants.
+	Editor string `json:"editor"`
+	// Path is the directory that holds extensions.json.
+	Path string `json:"path"`
+}
+
 // OSV ecosystems the inventory resolves to. They are the raw dataset strings,
 // not Trivy scanner names, so the index key matches exactly. The OSSF records
 // file extensions under "VSCode" and "VSCode:https://open-vsx.org"; those
@@ -68,6 +88,9 @@ type PkgSpec struct {
 type InventoryEntry struct {
 	// Kind is KindExtension or KindMCP.
 	Kind string
+	// Editor is the Code-family editor the extension belongs to. It is empty
+	// for MCP entries, which come from client configs rather than a root.
+	Editor string
 	// Source names the file or directory the entry was read from.
 	Source string
 	// Ecosystem is the raw OSV ecosystem, or empty when the entry could not
@@ -111,6 +134,7 @@ type Verdict struct {
 // index could be checked, and the advisories naming it.
 type InventoryRecord struct {
 	Kind       string            `json:"kind"`
+	Editor     string            `json:"editor,omitempty"`
 	Source     string            `json:"source"`
 	Name       string            `json:"name"`
 	Version    string            `json:"version,omitempty"`
@@ -123,8 +147,9 @@ type InventoryRecord struct {
 
 // InventoryReport is the read-only result of `bastion guard inventory`.
 type InventoryReport struct {
-	// ExtensionsRoot is the directory the extensions were read from.
-	ExtensionsRoot string `json:"extensions_root,omitempty"`
+	// ExtensionRoots are the editor roots the report read, in scan order. A
+	// root that does not exist is skipped rather than listed.
+	ExtensionRoots []EditorRoot `json:"extension_roots,omitempty"`
 	// IndexEnabled is the stored malware-index opt-in.
 	IndexEnabled bool `json:"index_enabled"`
 	// IndexBuiltAt is when the cached index snapshot was built, empty when

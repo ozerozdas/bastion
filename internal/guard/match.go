@@ -28,6 +28,7 @@ func MatchInventory(ctx context.Context, matcher Matcher, entries []InventoryEnt
 		}
 		record := InventoryRecord{
 			Kind:       entry.Kind,
+			Editor:     entry.Editor,
 			Source:     entry.Source,
 			Name:       entry.Name,
 			Version:    entry.Version,
