@@ -119,9 +119,11 @@ scripting. First thing to run when something is wrong — see [Troubleshooting](
 Lists what is installed on this machine and matches each entry against the local
 malware index:
 
-- **Editor extensions** — the enabled extensions under a VS Code-family
-  `extensions` directory (VS Code, Cursor, Windsurf, VSCodium). Each extension's
-  `package.json` supplies its publisher, name and version.
+- **Editor extensions** — the extensions under a VS Code-family `extensions`
+  directory (VS Code, Cursor, Windsurf, VSCodium), enabled and disabled alike.
+  Each extension's `package.json` supplies its publisher, name and version; the
+  `extensions.json` entry says whether the extension is enabled, so a disabled
+  extension is still listed rather than hidden.
 - **MCP servers** — the `mcpServers` entries in Claude Desktop's
   `claude_desktop_config.json`, the project's `./.mcp.json`, `~/.cursor/mcp.json`
   and `~/.codeium/windsurf/mcp_config.json`. Only `command` and `args` are read;

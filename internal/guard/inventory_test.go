@@ -29,8 +29,9 @@ func TestReadEditors(t *testing.T) {
 	entries := ReadEditors(root)
 
 	want := []InventoryEntry{
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "clean.ext", Version: "1.2.3"},
-		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "evil.publisher", Version: "2.0.0"},
+		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "clean.ext", Version: "1.2.3", Enabled: boolPtr(true)},
+		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "disabled.ext", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "evil.publisher", Version: "2.0.0", Enabled: boolPtr(true)},
 	}
 	if !reflect.DeepEqual(entries, want) {
 		t.Fatalf("entries = %+v, want %+v", entries, want)
@@ -99,7 +100,7 @@ func TestReadEditorsRejectsEscapingExtensionDir(t *testing.T) {
 	}
 }
 
-func TestReadEditorsFiltersDisabledEntries(t *testing.T) {
+func TestReadEditorsListsDisabledWithState(t *testing.T) {
 	root := t.TempDir()
 	writeExtensionsJSON(t, root, `[
 		{"identifier":{"id":"on.ext"},"version":"1.0.0"},
@@ -109,11 +110,21 @@ func TestReadEditorsFiltersDisabledEntries(t *testing.T) {
 		{"identifier":{"id":"weird"},"version":"1.0.0"}
 	]`)
 
-	entries := ReadEditors(root)
-	if len(entries) != 1 || entries[0].Name != "on.ext" {
-		t.Fatalf("entries = %+v, want only the enabled extension", entries)
+	// A disabled extension is still on disk: it stays in the report with its
+	// state, and only an entry without a usable identifier is dropped.
+	want := []InventoryEntry{
+		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "off.enabled", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "off.ext", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "offmeta.ext", Version: "1.0.0", Enabled: boolPtr(false)},
+		{Kind: KindExtension, Source: root, Ecosystem: EcosystemVSCode, Name: "on.ext", Version: "1.0.0", Enabled: boolPtr(true)},
+	}
+	if !reflect.DeepEqual(ReadEditors(root), want) {
+		t.Fatalf("entries = %+v, want %+v", ReadEditors(root), want)
 	}
 }
+
+// boolPtr is the helper for the *bool enabled state in expected entries.
+func boolPtr(v bool) *bool { return &v }
 
 func TestReadMCPServers(t *testing.T) {
 	paths := fixtureMCPPaths()

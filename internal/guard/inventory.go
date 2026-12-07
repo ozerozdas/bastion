@@ -57,13 +57,16 @@ type extensionPackage struct {
 	Version   string `json:"version"`
 }
 
-// ReadEditors lists the enabled VS Code-family extensions installed under root.
-// It reads <root>/extensions.json for the installed set and each extension's
-// package.json for the authoritative publisher, name and version.
+// ReadEditors lists the VS Code-family extensions installed under root,
+// enabled and disabled alike. It reads <root>/extensions.json for the
+// installed set and each extension's package.json for the authoritative
+// publisher, name and version.
 //
 // A missing or malformed file yields no entries rather than an error: the
 // inventory is best-effort and a wrong default path must read as "not found".
-// Disabled extensions are filtered out; nothing is executed.
+// A disabled extension stays in the report (with Enabled false) because it is
+// still on disk and a scan that hid it would understate what is installed.
+// Nothing is executed.
 func ReadEditors(root string) []InventoryEntry {
 	if root == "" {
 		return nil
@@ -83,9 +86,6 @@ func ReadEditors(root string) []InventoryEntry {
 	seen := make(map[string]struct{}, len(records))
 	out := make([]InventoryEntry, 0, len(records))
 	for _, record := range records {
-		if record.disabled() {
-			continue
-		}
 		publisher, name := splitExtensionID(record.Identifier.ID)
 		version := record.Version
 
@@ -111,12 +111,14 @@ func ReadEditors(root string) []InventoryEntry {
 			continue
 		}
 		seen[identifier] = struct{}{}
+		enabled := !record.disabled()
 		out = append(out, InventoryEntry{
 			Kind:      KindExtension,
 			Source:    root,
 			Ecosystem: EcosystemVSCode,
 			Name:      identifier,
 			Version:   version,
+			Enabled:   &enabled,
 		})
 		if len(out) == maxInventoryEntries {
 			break

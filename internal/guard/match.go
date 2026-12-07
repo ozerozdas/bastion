@@ -32,6 +32,7 @@ func MatchInventory(ctx context.Context, matcher Matcher, entries []InventoryEnt
 			Name:       entry.Name,
 			Version:    entry.Version,
 			Ecosystem:  entry.Ecosystem,
+			Enabled:    entry.Enabled,
 			Unresolved: entry.Unresolved,
 		}
 		if entry.Unresolved != "" || entry.Ecosystem == "" || entry.Name == "" {

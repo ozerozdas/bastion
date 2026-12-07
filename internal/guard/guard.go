@@ -54,6 +54,10 @@ type InventoryEntry struct {
 	Name string
 	// Version is the resolved package version, when the source pins one.
 	Version string
+	// Enabled is the extension's enabled state from extensions.json. It is
+	// nil for MCP entries, which have no such state. A disabled extension is
+	// still listed: it is still on disk and can be re-enabled.
+	Enabled *bool
 	// Unresolved explains why an MCP server's command could not be resolved
 	// to a package. It is empty for a resolved entry.
 	Unresolved string
@@ -87,6 +91,7 @@ type InventoryRecord struct {
 	Name       string            `json:"name"`
 	Version    string            `json:"version,omitempty"`
 	Ecosystem  string            `json:"ecosystem,omitempty"`
+	Enabled    *bool             `json:"enabled,omitempty"`
 	Unresolved string            `json:"unresolved,omitempty"`
 	Checked    bool              `json:"checked"`
 	Matches    []malwaredb.Match `json:"matches,omitempty"`

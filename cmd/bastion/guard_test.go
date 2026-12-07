@@ -105,6 +105,29 @@ func TestGuardInventoryTable(t *testing.T) {
 	}
 }
 
+func TestGuardInventoryTableShowsDisabledState(t *testing.T) {
+	report, err := runGuardInventory(context.Background(), guardFixtureDeps())
+	if err != nil {
+		t.Fatalf("runGuardInventory: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := writeGuardInventoryTable(&out, report); err != nil {
+		t.Fatalf("writeGuardInventoryTable: %v", err)
+	}
+
+	for _, line := range strings.Split(out.String(), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 4 && fields[1] == "disabled.ext" {
+			if fields[3] != "no" {
+				t.Fatalf("disabled.ext ENABLED column = %q, want \"no\":\n%s", fields[3], out.String())
+			}
+			return
+		}
+	}
+	t.Fatalf("table has no disabled.ext row:\n%s", out.String())
+}
+
 func TestGuardInventoryNeverPrintsMCPArgumentValues(t *testing.T) {
 	const token = "sup3r-secret-token"
 	dir := t.TempDir()

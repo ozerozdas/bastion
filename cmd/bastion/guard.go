@@ -42,9 +42,10 @@ func newGuardInventoryCmd(opts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inventory",
 		Short: "List installed editor extensions and MCP servers",
-		Long: "List the enabled VS Code-family extensions and the configured MCP servers,\n" +
-			"each matched against the local malware index. The report is read-only: it\n" +
-			"never executes an extension or an MCP command, and env values are never read.",
+		Long: "List the VS Code-family extensions and the configured MCP servers,\n" +
+			"each matched against the local malware index. Disabled extensions are listed\n" +
+			"with their state. The report is read-only: it never executes an extension or\n" +
+			"an MCP command, and env values are never read.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "json" && format != "table" {
@@ -177,12 +178,12 @@ func writeGuardInventoryTable(w io.Writer, report guard.InventoryReport) error {
 	}
 
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(table, "KIND\tNAME\tVERSION\tSTATUS\tSOURCE"); err != nil {
+	if _, err := fmt.Fprintln(table, "KIND\tNAME\tVERSION\tENABLED\tSTATUS\tSOURCE"); err != nil {
 		return fmt.Errorf("write guard inventory: %w", err)
 	}
 	for _, record := range report.Entries {
-		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n",
-			record.Kind, record.Name, record.Version, inventoryStatus(record), record.Source); err != nil {
+		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			record.Kind, record.Name, record.Version, inventoryEnabled(record), inventoryStatus(record), record.Source); err != nil {
 			return fmt.Errorf("write guard inventory: %w", err)
 		}
 	}
@@ -190,6 +191,18 @@ func writeGuardInventoryTable(w io.Writer, report guard.InventoryReport) error {
 		return fmt.Errorf("write guard inventory: %w", err)
 	}
 	return nil
+}
+
+// inventoryEnabled renders an extension's enabled state. MCP servers have no
+// such state, so their column is empty rather than a misleading "yes".
+func inventoryEnabled(record guard.InventoryRecord) string {
+	if record.Enabled == nil {
+		return ""
+	}
+	if *record.Enabled {
+		return "yes"
+	}
+	return "no"
 }
 
 // inventoryStatus renders the index result of one inventory row: the advisory
