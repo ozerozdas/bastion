@@ -97,6 +97,16 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 		return fixplan.Verification{}, fmt.Errorf("%w: connection %d is %s, not github", ErrPullRequestUnsupported, asset.ConnectionID.Int64, kind)
 	}
 
+	// A second click while the branch scan is still queued or running returns
+	// the verification in flight instead of queueing another scan.
+	inFlight, ok, err := inFlightVerification(ctx, queries, assetID, ecosystem, pkg, target)
+	if err != nil {
+		return fixplan.Verification{}, err
+	}
+	if ok {
+		return inFlight, nil
+	}
+
 	record, ok, err := recordedPullRequest(ctx, queries, assetID, ecosystem, pkg, target)
 	if err != nil {
 		return fixplan.Verification{}, err
@@ -184,6 +194,32 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 		HeadSHA:  headSHA,
 		Promised: len(promised),
 	}, nil
+}
+
+// inFlightVerification finds a recorded verification of the step whose branch
+// scan is still queued or running. It is what a repeated verify returns, so a
+// double click never queues two scans of the same branch.
+func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID int64, ecosystem, pkg, target string) (fixplan.Verification, bool, error) {
+	rows, err := queries.ListFixPlanVerifications(ctx, assetID)
+	if err != nil {
+		return fixplan.Verification{}, false, fmt.Errorf("reports: list fix plan verifications: %w", err)
+	}
+	key := stepKey(ecosystem, pkg, target)
+	for _, row := range rows {
+		if stepKey(row.Ecosystem, row.Package, row.Target) != key {
+			continue
+		}
+		if row.ScanStatus != store.ScanStatusQueued && row.ScanStatus != "running" {
+			continue
+		}
+		return fixplan.Verification{
+			Status:   row.ScanStatus,
+			ScanID:   row.ScanID,
+			HeadSHA:  row.HeadSha,
+			Promised: len(decodeFingerprints(row.PromisedFingerprints)),
+		}, true, nil
+	}
+	return fixplan.Verification{}, false, nil
 }
 
 // recordedPullRequest finds the pull request recorded for one step, by the same

@@ -224,6 +224,48 @@ func TestOpenFixPlanVerificationEnqueuesBranchScan(t *testing.T) {
 	}
 }
 
+// TestOpenFixPlanVerificationReusesInFlight proves a second verify of the same
+// step while its scan is queued returns the recorded verification instead of
+// queueing another scan.
+func TestOpenFixPlanVerificationReusesInFlight(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	asset := seedGitHubAsset(t, db, "acme/app")
+
+	lodash := namedFinding(asset.ID, "CVE-2026-0001", "lodash", "4.17.0", "4.17.21", findings.SeverityCritical)
+	seedScan(t, db, asset.ID, store.ScanStatusSucceeded, at(10), lodash)
+	recordPullRequest(t, db, asset.ID, "npm", "lodash", "4.17.21", "bastion/bump-lodash-4.17.21")
+
+	enqueuer := &fakeScanEnqueuer{db: db}
+	service, err := reports.NewService(db,
+		reports.WithGitHub(func(string) (reports.PullRequestClient, error) { return &fakePullRequestClient{sha: "head-sha"}, nil }, fakeTokenSource{kind: connections.KindGitHub}),
+		reports.WithScanEnqueuer(enqueuer),
+	)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	in := reports.VerificationInput{Ecosystem: "npm", Package: "lodash", Target: "4.17.21"}
+
+	first, err := service.OpenFixPlanVerification(ctx, asset.ID, in)
+	if err != nil {
+		t.Fatalf("first OpenFixPlanVerification: %v", err)
+	}
+	second, err := service.OpenFixPlanVerification(ctx, asset.ID, in)
+	if err != nil {
+		t.Fatalf("second OpenFixPlanVerification: %v", err)
+	}
+
+	if enqueuer.calls != 1 {
+		t.Errorf("EnqueueRef calls = %d, want 1", enqueuer.calls)
+	}
+	if second.ScanID != first.ScanID || second.Status != store.ScanStatusQueued {
+		t.Errorf("second verification = %+v, want the queued scan %d", second, first.ScanID)
+	}
+	if second.Promised != 1 {
+		t.Errorf("second promised = %d, want 1", second.Promised)
+	}
+}
+
 // TestOpenFixPlanVerificationNeedsPullRequest proves a step without a recorded
 // pull request is refused instead of scanning an unknown branch.
 func TestOpenFixPlanVerificationNeedsPullRequest(t *testing.T) {
