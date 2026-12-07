@@ -369,7 +369,6 @@ func npmProjectDir(dir string, args []string) string {
 					break
 				}
 				value = args[i+1]
-				i++
 			}
 			value = strings.TrimSpace(value)
 			if value == "" {
