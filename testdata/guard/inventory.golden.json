@@ -2,6 +2,8 @@
   "extensions_root": "../../testdata/guard/home/.vscode/extensions",
   "index_enabled": true,
   "index_built_at": "2026-12-01T10:00:00Z",
+  "index_stale": false,
+  "index_age": "24h0m0s",
   "entries": [
     {
       "kind": "extension",

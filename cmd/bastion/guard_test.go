@@ -44,6 +44,7 @@ func guardFixtureDeps() guardInventoryDeps {
 			Enabled: true,
 			BuiltAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 		},
+		now: time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -128,6 +129,41 @@ func TestGuardInventoryTableShowsDisabledState(t *testing.T) {
 	t.Fatalf("table has no disabled.ext row:\n%s", out.String())
 }
 
+func TestGuardInventoryStaleIndex(t *testing.T) {
+	deps := guardFixtureDeps()
+	// Older than DefaultStaleAfter: a miss is no longer evidence of clean.
+	deps.now = deps.index.BuiltAt.Add(8 * 24 * time.Hour)
+
+	report, err := runGuardInventory(context.Background(), deps)
+	if err != nil {
+		t.Fatalf("runGuardInventory: %v", err)
+	}
+	if !report.IndexStale {
+		t.Fatal("report.IndexStale = false, want true for an eight-day-old index")
+	}
+	if report.IndexAge != "192h0m0s" {
+		t.Fatalf("report.IndexAge = %q, want 192h0m0s", report.IndexAge)
+	}
+
+	var out bytes.Buffer
+	if err := writeGuardInventoryTable(&out, report); err != nil {
+		t.Fatalf("writeGuardInventoryTable: %v", err)
+	}
+	table := out.String()
+	if !strings.Contains(table, "stale") {
+		t.Fatalf("table does not report the stale index:\n%s", table)
+	}
+	if !strings.Contains(table, "MAL-2026-0003") {
+		t.Fatalf("a match stopped counting on a stale index:\n%s", table)
+	}
+	for _, line := range strings.Split(table, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 5 && fields[1] == "clean.ext" && fields[4] != "stale" {
+			t.Fatalf("an unmatched entry on a stale index shows %q, want \"stale\":\n%s", fields[4], table)
+		}
+	}
+}
+
 func TestGuardInventoryNeverPrintsMCPArgumentValues(t *testing.T) {
 	const token = "sup3r-secret-token"
 	dir := t.TempDir()
@@ -142,6 +178,7 @@ func TestGuardInventoryNeverPrintsMCPArgumentValues(t *testing.T) {
 		mcpPaths:       []string{config},
 		matcher:        fakeGuardMatcher{hits: map[string][]malwaredb.Match{}},
 		index:          malwaredb.Status{Enabled: true, BuiltAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
+		now:            time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
 	}
 	report, err := runGuardInventory(context.Background(), deps)
 	if err != nil {

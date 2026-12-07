@@ -141,9 +141,12 @@ never executes an extension or an MCP server.
 
 The report says `clean` for a package the cached index checked and names the
 `MAL-…` advisories it matched; `unchecked` means the index is off or has no cache,
-so "clean" and "could not check" stay distinguishable. The inventory makes **no
-network call** and never builds the index; turn the local malware index on in the
-UI to match entries. Exit code `0` is a completed report, `1` an error; code `3`
+so "clean" and "could not check" stay distinguishable. The index is **stale** once
+the cached snapshot is more than seven days old (`index_stale` and `index_age` in
+the JSON): an entry that did not match is then reported as `stale` instead of
+`clean`, while a match still counts however old the index is. The inventory makes
+**no network call** and never builds the index; turn the local malware index on in
+the UI to match entries. Exit code `0` is a completed report, `1` an error; code `3`
 is reserved for a blocked install in a later `bastion guard <package manager>`
 release.
 

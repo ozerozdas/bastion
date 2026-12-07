@@ -73,12 +73,15 @@ func newGuardInventoryCmd(opts *rootOptions) *cobra.Command {
 }
 
 // guardInventoryDeps is everything the inventory reads. Tests point it at a
-// fixture home and a fake matcher instead of the real machine.
+// fixture home, a fixed clock and a fake matcher instead of the real machine.
 type guardInventoryDeps struct {
 	extensionsRoot string
 	mcpPaths       []string
 	matcher        guard.Matcher
 	index          malwaredb.Status
+	// now is the clock staleness is measured against, so a test can age the
+	// index without touching the cache.
+	now time.Time
 }
 
 // newGuardInventoryDeps resolves the default paths and wires the malware-index
@@ -107,6 +110,7 @@ func newGuardInventoryDeps(opts *rootOptions, extensionsRoot string) (guardInven
 		mcpPaths:       guardMCPPaths(home, configDir, cwd),
 		matcher:        service,
 		index:          service.Snapshot(),
+		now:            time.Now(),
 	}, nil
 }
 
@@ -148,7 +152,14 @@ func runGuardInventory(ctx context.Context, deps guardInventoryDeps) (guard.Inve
 		Entries:        records,
 	}
 	if !deps.index.BuiltAt.IsZero() {
+		now := deps.now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		stale, age := guard.IndexStaleness(deps.index.BuiltAt, now, guard.DefaultStaleAfter)
 		report.IndexBuiltAt = deps.index.BuiltAt.UTC().Format(time.RFC3339)
+		report.IndexStale = stale
+		report.IndexAge = age.Round(time.Minute).String()
 	}
 	return report, nil
 }
@@ -168,6 +179,9 @@ func writeGuardInventoryJSON(w io.Writer, report guard.InventoryReport) error {
 func writeGuardInventoryTable(w io.Writer, report guard.InventoryReport) error {
 	indexLine := "malware index: off (entries cannot be matched)"
 	switch {
+	case report.IndexEnabled && report.IndexBuiltAt != "" && report.IndexStale:
+		indexLine = "malware index: on, built " + report.IndexBuiltAt +
+			" (stale, " + report.IndexAge + " old: an entry that did not match is stale, not clean)"
 	case report.IndexEnabled && report.IndexBuiltAt != "":
 		indexLine = "malware index: on, built " + report.IndexBuiltAt
 	case report.IndexEnabled:
@@ -183,7 +197,7 @@ func writeGuardInventoryTable(w io.Writer, report guard.InventoryReport) error {
 	}
 	for _, record := range report.Entries {
 		if _, err := fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			record.Kind, record.Name, record.Version, inventoryEnabled(record), inventoryStatus(record), record.Source); err != nil {
+			record.Kind, record.Name, record.Version, inventoryEnabled(record), inventoryStatus(record, report.IndexStale), record.Source); err != nil {
 			return fmt.Errorf("write guard inventory: %w", err)
 		}
 	}
@@ -206,9 +220,10 @@ func inventoryEnabled(record guard.InventoryRecord) string {
 }
 
 // inventoryStatus renders the index result of one inventory row: the advisory
-// ids, "clean", "unchecked" when the index was unavailable, or the reason the
-// entry could not be resolved.
-func inventoryStatus(record guard.InventoryRecord) string {
+// ids, "clean", "stale" when the index is old and the row did not match,
+// "unchecked" when the index was unavailable, or the reason the entry could
+// not be resolved. A match counts whatever the index's age.
+func inventoryStatus(record guard.InventoryRecord, indexStale bool) string {
 	if record.Unresolved != "" {
 		return "unresolved (" + record.Unresolved + ")"
 	}
@@ -220,6 +235,9 @@ func inventoryStatus(record guard.InventoryRecord) string {
 		return strings.Join(ids, ", ")
 	}
 	if record.Checked {
+		if indexStale {
+			return "stale"
+		}
 		return "clean"
 	}
 	return "unchecked"

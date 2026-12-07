@@ -8,7 +8,31 @@
 // network call.
 package guard
 
-import "github.com/ozerozdas/bastion/internal/malwaredb"
+import (
+	"time"
+
+	"github.com/ozerozdas/bastion/internal/malwaredb"
+)
+
+// DefaultStaleAfter is how old the cached index may be before an entry that
+// did not match is reported as stale instead of clean. A match always counts,
+// however old the index is: staleness only changes how a miss is treated.
+const DefaultStaleAfter = 7 * 24 * time.Hour
+
+// IndexStaleness reports whether an index built at builtAt is older than limit
+// as of now, together with its age. A zero builtAt means there is no cached
+// index, so nothing is stale: those entries are unchecked, not stale.
+func IndexStaleness(builtAt, now time.Time, limit time.Duration) (stale bool, age time.Duration) {
+	if builtAt.IsZero() {
+		return false, 0
+	}
+	age = now.Sub(builtAt)
+	if age < 0 {
+		// A cache stamped in the future is clock skew, not evidence of age.
+		age = 0
+	}
+	return age > limit, age
+}
 
 // Inventory kinds.
 const (
@@ -105,6 +129,13 @@ type InventoryReport struct {
 	IndexEnabled bool `json:"index_enabled"`
 	// IndexBuiltAt is when the cached index snapshot was built, empty when
 	// there is no cache.
-	IndexBuiltAt string            `json:"index_built_at,omitempty"`
-	Entries      []InventoryRecord `json:"entries"`
+	IndexBuiltAt string `json:"index_built_at,omitempty"`
+	// IndexStale is true when the cached index is older than DefaultStaleAfter,
+	// so an entry that did not match is stale rather than clean. A match still
+	// counts.
+	IndexStale bool `json:"index_stale"`
+	// IndexAge is how old the cached index was at report time, empty when
+	// there is no cache.
+	IndexAge string            `json:"index_age,omitempty"`
+	Entries  []InventoryRecord `json:"entries"`
 }
