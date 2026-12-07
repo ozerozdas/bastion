@@ -14,6 +14,9 @@ bastion guard npm [--strict] [--allow-stale DUR] [--offline] [--no-guard]
 bastion guard pnpm|yarn|bun|npx|bunx
                   [--strict] [--allow-stale DUR] [--offline] [--no-guard]
                   [--check] [--format table|json] <args…>
+bastion guard pip|uv|pipx|uvx
+                  [--strict] [--allow-stale DUR] [--offline] [--no-guard]
+                  [--check] [--format table|json] <args…>
 bastion version
 ```
 
@@ -318,9 +321,72 @@ For all of these, an unknown option, no package, several packages, a git URL or
 a local path makes the resolution **incomplete** — reported as `not matched`,
 never guessed.
 
-**pip and uv are not part of this milestone.** `pip`, `uv`, `pipx` and `uvx` are
-not registered, so `bastion guard pip` and friends are unknown subcommands. The
-Python managers are a later milestone.
+## `bastion guard pip`, `uv`, `pipx` and `uvx`
+
+The same shim for the Python package managers. Every package is matched as the
+PyPI ecosystem:
+
+```sh
+bastion guard pip install requests==2.31.0
+bastion guard pip install -r requirements.txt
+bastion guard uv sync
+bastion guard pipx install black
+bastion guard uvx --check ruff
+```
+
+The flags, the verdict report and the fail policy are the npm section's: the
+guard's flags come before the manager command, the manager's arguments are
+forwarded unchanged, bastion's global flags (`--data-dir`, `--cache-dir`,
+`--log-format`, `--log-level`) work both before `guard <pm>` and immediately
+after the manager name, a match always blocks, and a block exits `3` without
+running the manager. There is no Python static pass in this version: there is no
+`.npmrc` or install-hook analogue the guard reads.
+
+**pip** checks `install`, `download` and `wheel` (all three fetch packages).
+Positional requirements are read with PEP 508: an exact `==`/`===` pin is kept,
+while a range, an extras group or an environment marker leaves the name without
+a version, so it is matched against every advisory for that name (the report
+says which versions are affected). Extras and markers are otherwise ignored.
+`-r`/`--requirement` files are read recursively within a size and file budget,
+including nested `-r` includes; `-c`/`--constraint` files are read but are never
+treated as installs. A local project argument (`pip install .`, `-e ./project`,
+`pip install ./project[dev]`) contributes the dependencies its
+`pyproject.toml` `[project].dependencies` declares, plus the requested extras;
+without a lockfile its build and transitive dependencies stay invisible, so the
+resolution is **incomplete**. A VCS (`git+…`), URL, local wheel/sdist or other
+non-registry requirement, an unknown option, and an unknown subcommand are
+likewise incomplete — reported as `not matched`, never guessed. `pip list`,
+`show`, `freeze`, `uninstall` and the other read-only subcommands proceed
+without a check. An alternate index (`--index-url`, `-i`, `--extra-index-url`,
+`--find-links`/`-f`, also inside a requirements file) is reported as a warning
+signal; the requested packages are still checked. **`python -m pip` bypasses
+the shim** and is not guarded.
+
+**uv** follows the same rules for `uv pip install` (pip's grammar) and reads
+the project lockfile for the project-wide commands: `uv sync`, `uv lock`, and
+`uv add` (its named packages plus the full transitive set). `uv.lock` is read as
+TOML; every registry package it pins is checked at its exact version, the local
+project and workspace members are skipped (their registry dependencies appear in
+the lock separately), and a git or URL source adds an incomplete reason. A
+missing or unreadable `uv.lock`, or one with no package entry at all, makes the
+resolution incomplete. `uv tool install` checks the package it names (`--from`
+names it when the positional is only the executable), `uv tool run` is `uvx`,
+`uv tool upgrade` with no package names is incomplete, and `uv run` without
+`--with` executes a script and proceeds; `uv run --with <pkg>`,
+`--with-requirements <file>` and `--with-editable <path>` check what they add.
+
+**pipx** checks `install`, `upgrade`, `inject` and `reinstall`; a `--spec` value
+is the package, and `pipx inject` skips the venv name that comes first.
+`pipx run` goes through the same executor resolver as the MCP inventory, so the
+package the guard checks is the one the inventory reports. `pipx install-all`,
+`upgrade-all`, `reinstall-all` and `runpip` read or run the installed inventory
+and are incomplete; `list`, `uninstall` and the other read-only subcommands
+proceed. **`uvx`** checks the one package it would fetch and run; an explicit
+`--from` names that package, and an unknown option, no package, several packages
+or a git/path argument is incomplete.
+
+Guard each manager by putting the binary named `pip`/`uv`/`pipx`/`uvx` on
+`PATH` in front of the real one, as with the node managers.
 
 ## `bastion version`
 
