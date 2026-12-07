@@ -95,6 +95,66 @@ func TestRunBlocksUnpinnedRequest(t *testing.T) {
 	}
 }
 
+func TestRunIncompleteResolutionPolicy(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+	t.Run("a non-install command still proceeds under strict", func(t *testing.T) {
+		execer := &fakeExecer{}
+		var out bytes.Buffer
+		_, err := Run(context.Background(), Deps{Matcher: &fakeMatcher{checked: true}, Index: recentIndex(now), Execer: execer}, Request{
+			PM:      "npm",
+			Args:    []string{"run", "build"},
+			Dir:     t.TempDir(),
+			Options: Options{Now: now, Strict: true},
+		}, &out, FormatTable)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(execer.calls) != 1 {
+			t.Fatalf("execer calls = %+v, want one", execer.calls)
+		}
+		if !strings.Contains(out.String(), "nothing to check") {
+			t.Fatalf("verdict = %q, want nothing to check", out.String())
+		}
+	})
+
+	t.Run("an unknown option proceeds with a warning interactively", func(t *testing.T) {
+		execer := &fakeExecer{}
+		var out bytes.Buffer
+		_, err := Run(context.Background(), Deps{Matcher: &fakeMatcher{checked: true}, Index: recentIndex(now), Execer: execer}, Request{
+			PM:      "npm",
+			Args:    []string{"install", "--mystery-option", "left-pad"},
+			Dir:     t.TempDir(),
+			Options: Options{Now: now},
+		}, &out, FormatTable)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(execer.calls) != 1 {
+			t.Fatalf("execer calls = %+v, want one", execer.calls)
+		}
+		if !strings.Contains(out.String(), "incomplete") {
+			t.Fatalf("verdict = %q, want an incomplete-resolution warning", out.String())
+		}
+	})
+
+	t.Run("an unknown option blocks under strict", func(t *testing.T) {
+		execer := &fakeExecer{}
+		_, err := Run(context.Background(), Deps{Matcher: &fakeMatcher{checked: true}, Index: recentIndex(now), Execer: execer}, Request{
+			PM:      "npm",
+			Args:    []string{"install", "--mystery-option", "left-pad"},
+			Dir:     t.TempDir(),
+			Options: Options{Now: now, Strict: true},
+		}, &bytes.Buffer{}, FormatTable)
+		if !errors.Is(err, ErrBlocked) {
+			t.Fatalf("Run error = %v, want ErrBlocked", err)
+		}
+		if len(execer.calls) != 0 {
+			t.Fatalf("execer calls = %+v, want none", execer.calls)
+		}
+	})
+}
+
 func TestRunExecsCleanInstallWithOriginalArgs(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	matcher := &fakeMatcher{checked: true}

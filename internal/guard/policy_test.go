@@ -60,6 +60,24 @@ func TestDecide(t *testing.T) {
 			wantReason:  "nothing to check",
 		},
 		{
+			name:        "an incomplete resolution proceeds interactively",
+			input:       PolicyInput{Incomplete: true},
+			wantProceed: true,
+			wantReason:  "incomplete",
+		},
+		{
+			name:        "an incomplete resolution blocks under strict",
+			input:       PolicyInput{Incomplete: true, Strict: true},
+			wantBlocked: true,
+			wantReason:  "incomplete",
+		},
+		{
+			name:        "an incomplete resolution blocks in CI",
+			input:       PolicyInput{Incomplete: true, CI: true},
+			wantBlocked: true,
+			wantReason:  "incomplete",
+		},
+		{
 			name:        "missing index proceeds interactively",
 			input:       PolicyInput{Checks: 1},
 			wantProceed: true,

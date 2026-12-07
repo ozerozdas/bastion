@@ -20,6 +20,10 @@ type PolicyInput struct {
 	// Checks is how many packages were actually looked up. With nothing to
 	// check, a missing index cannot block.
 	Checks int
+	// Incomplete is true when an unknown option or an unresolvable spec kept
+	// the resolver from seeing everything the invocation installs, so a pass
+	// is not evidence that the install is clean.
+	Incomplete bool
 	// Strict fails closed on a missing or stale index.
 	Strict bool
 	// CI is the CI default, which fails closed like Strict.
@@ -31,6 +35,9 @@ type PolicyInput struct {
 // Decide applies the fail policy from the design note:
 //
 //   - a match always blocks, however old the index is;
+//   - an incomplete resolution blocks under --strict or the CI default and
+//     warns and proceeds interactively, because a pass would not be evidence
+//     that the install is clean;
 //   - with nothing to check, the guard proceeds;
 //   - a missing index warns and proceeds interactively, and blocks under
 //     --strict or the CI default;
@@ -65,13 +72,23 @@ func Decide(in PolicyInput) Verdict {
 		}
 		return verdict
 	}
+	strict := in.Strict || in.CI
+	if in.Incomplete {
+		if strict {
+			verdict.Blocked = true
+			verdict.Reason = "could not check every requested package: resolution was incomplete (fail closed)"
+			return verdict
+		}
+		verdict.Proceed = true
+		verdict.Reason = "could not check every requested package: resolution was incomplete (proceeding)"
+		return verdict
+	}
 	if in.Checks == 0 {
 		verdict.Proceed = true
 		verdict.Reason = "nothing to check"
 		return verdict
 	}
 
-	strict := in.Strict || in.CI
 	if !in.Checked {
 		if strict {
 			verdict.Blocked = true

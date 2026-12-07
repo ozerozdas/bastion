@@ -234,11 +234,13 @@ func Check(ctx context.Context, deps Deps, req Request) (Result, error) {
 	}
 
 	result := Result{Index: indexInfo(deps.Index, now, staleAfter)}
+	incomplete := false
 	if NPMFamily(req.PM) {
 		result.Verdict.Signals = ScanProject(req.Dir)
 		resolution := ResolveNPM(req.Dir, req.Args)
 		result.Command = resolution.Command
 		result.Unresolved = resolution.Unresolved
+		incomplete = resolution.Incomplete
 		for _, spec := range resolution.Specs {
 			result.Specs = append(result.Specs, ResolvedSpec{
 				Ecosystem: spec.Ecosystem,
@@ -307,12 +309,13 @@ func Check(ctx context.Context, deps Deps, req Request) (Result, error) {
 	sort.Slice(advisories, func(i, j int) bool { return advisories[i].ID < advisories[j].ID })
 	signals := result.Verdict.Signals
 	result.Verdict = Decide(PolicyInput{
-		Matches: advisories,
-		Checked: checked,
-		Stale:   result.Index.Stale,
-		Checks:  checks,
-		Strict:  req.Options.Strict,
-		CI:      req.Options.CI,
+		Matches:    advisories,
+		Checked:    checked,
+		Stale:      result.Index.Stale,
+		Checks:     checks,
+		Incomplete: incomplete,
+		Strict:     req.Options.Strict,
+		CI:         req.Options.CI,
 	})
 	result.Verdict.Signals = signals
 	return result, nil

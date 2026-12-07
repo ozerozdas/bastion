@@ -43,11 +43,12 @@ func equalStrings(a, b []string) bool {
 
 func TestResolveNPMArguments(t *testing.T) {
 	tests := []struct {
-		name       string
-		args       []string
-		want       []PkgSpec
-		wantSource string
-		wantUnres  []string
+		name           string
+		args           []string
+		want           []PkgSpec
+		wantSource     string
+		wantUnres      []string
+		wantIncomplete bool
 	}{
 		{
 			name:       "install pinned",
@@ -122,35 +123,59 @@ func TestResolveNPMArguments(t *testing.T) {
 			wantSource: "arguments",
 		},
 		{
-			name:       "local path is unresolved",
-			args:       []string{"install", "../local-pkg"},
-			wantUnres:  []string{"a path that is not a registry package"},
-			wantSource: "arguments",
+			name:           "local path is unresolved",
+			args:           []string{"install", "../local-pkg"},
+			wantUnres:      []string{"a path that is not a registry package"},
+			wantSource:     "arguments",
+			wantIncomplete: true,
 		},
 		{
-			name:       "git dependency is unresolved",
-			args:       []string{"install", "github:user/repo"},
-			wantUnres:  []string{"a dependency that is not a registry package"},
-			wantSource: "arguments",
+			name:           "git dependency is unresolved",
+			args:           []string{"install", "github:user/repo"},
+			wantUnres:      []string{"a dependency that is not a registry package"},
+			wantSource:     "arguments",
+			wantIncomplete: true,
 		},
 		{
-			name:       "git shorthand is unresolved",
-			args:       []string{"install", "user/repo"},
-			wantUnres:  []string{"a git shorthand that is not a registry package"},
-			wantSource: "arguments",
+			name:           "git shorthand is unresolved",
+			args:           []string{"install", "user/repo"},
+			wantUnres:      []string{"a git shorthand that is not a registry package"},
+			wantSource:     "arguments",
+			wantIncomplete: true,
 		},
 		{
-			name:       "tarball URL is unresolved",
-			args:       []string{"install", "https://example.test/pkg.tgz"},
-			wantUnres:  []string{"a dependency that is not a registry package"},
-			wantSource: "arguments",
+			name:           "tarball URL is unresolved",
+			args:           []string{"install", "https://example.test/pkg.tgz"},
+			wantUnres:      []string{"a dependency that is not a registry package"},
+			wantSource:     "arguments",
+			wantIncomplete: true,
 		},
 		{
-			name:       "unknown option stops resolution",
-			args:       []string{"install", "left-pad", "--mystery-option", "other"},
-			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "left-pad"}},
+			name:           "unknown option stops resolution",
+			args:           []string{"install", "left-pad", "--mystery-option", "other"},
+			want:           []PkgSpec{{Ecosystem: EcosystemNPM, Name: "left-pad"}},
+			wantSource:     "arguments",
+			wantUnres:      []string{"an option the resolver does not recognize"},
+			wantIncomplete: true,
+		},
+		{
+			name: "npm 11 flags are understood",
+			args: []string{
+				"install",
+				"--allow-scripts", "somepkg",
+				"--strict-allow-scripts",
+				"--dangerously-allow-all-scripts",
+				"--allow-git", "root",
+				"--cpu", "x64",
+				"--os", "linux",
+				"--libc", "glibc",
+				"--min-release-age", "7",
+				"--min-release-age-exclude", "@scope/*",
+				"--legacy-bundling",
+				"left-pad@1.0.0",
+			},
+			want:       []PkgSpec{{Ecosystem: EcosystemNPM, Name: "left-pad", Version: "1.0.0"}},
 			wantSource: "arguments",
-			wantUnres:  []string{"an option the resolver does not recognize"},
 		},
 	}
 
@@ -172,6 +197,9 @@ func TestResolveNPMArguments(t *testing.T) {
 			}
 			if !equalStrings(got.Unresolved, tc.wantUnres) {
 				t.Fatalf("unresolved = %v, want %v", got.Unresolved, tc.wantUnres)
+			}
+			if got.Incomplete != tc.wantIncomplete {
+				t.Fatalf("incomplete = %v, want %v", got.Incomplete, tc.wantIncomplete)
 			}
 		})
 	}
