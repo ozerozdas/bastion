@@ -81,6 +81,7 @@ function step(
 const verification = {
   status: 'queued',
   scan_id: 42,
+  base_scan_id: 40,
   head_sha: 'a'.repeat(40),
   promised: 1,
   closed: 0,

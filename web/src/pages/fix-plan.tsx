@@ -730,6 +730,7 @@ function StepVerification({
         <Link
           to="/scans/$scanId/diff"
           params={{ scanId: String(verification.scan_id) }}
+          search={{ against: verification.base_scan_id }}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
           className="text-[0.6875rem] text-muted underline"
@@ -794,6 +795,7 @@ function VerificationOutcome({
           <Link
             to="/scans/$scanId/diff"
             params={{ scanId: String(verification.scan_id) }}
+            search={{ against: verification.base_scan_id }}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
             className="text-[0.6875rem] text-medium underline"

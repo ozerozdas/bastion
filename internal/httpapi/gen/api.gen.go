@@ -1904,6 +1904,11 @@ type FixPlanStep struct {
 // once a verification was queued. `closed` and `introduced` are meaningful
 // only when `status` is `succeeded`; before that they are `0`.
 type FixPlanVerification struct {
+	// BaseScanId The default-branch scan the branch scan is compared with. The diff
+	// page takes it as its baseline (`?against=<id>`), so "see scan" shows
+	// the same comparison the counts come from.
+	BaseScanId int64 `json:"base_scan_id"`
+
 	// Closed How many promised findings the branch scan no longer reports.
 	Closed int `json:"closed"`
 

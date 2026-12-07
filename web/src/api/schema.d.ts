@@ -2916,6 +2916,13 @@ export interface components {
              */
             scan_id: number;
             /**
+             * Format: int64
+             * @description The default-branch scan the branch scan is compared with. The diff
+             *     page takes it as its baseline (`?against=<id>`), so "see scan" shows
+             *     the same comparison the counts come from.
+             */
+            base_scan_id: number;
+            /**
              * @description The pull request branch's commit the scan was queued for, resolved
              *     on GitHub when the verification started.
              */

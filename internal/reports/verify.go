@@ -192,10 +192,11 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 	}
 
 	return fixplan.Verification{
-		Status:   string(store.ScanStatusQueued),
-		ScanID:   scanID,
-		HeadSHA:  headSHA,
-		Promised: len(promised),
+		Status:     string(store.ScanStatusQueued),
+		ScanID:     scanID,
+		BaseScanID: base.ID,
+		HeadSHA:    headSHA,
+		Promised:   len(promised),
 	}, nil
 }
 
@@ -216,10 +217,11 @@ func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID 
 			continue
 		}
 		return fixplan.Verification{
-			Status:   row.ScanStatus,
-			ScanID:   row.ScanID,
-			HeadSHA:  row.HeadSha,
-			Promised: len(decodeFingerprints(row.PromisedFingerprints)),
+			Status:     row.ScanStatus,
+			ScanID:     row.ScanID,
+			BaseScanID: row.BaseScanID,
+			HeadSHA:    row.HeadSha,
+			Promised:   len(decodeFingerprints(row.PromisedFingerprints)),
 		}, true, nil
 	}
 	return fixplan.Verification{}, false, nil
@@ -314,9 +316,10 @@ func (s *Service) attachVerifications(ctx context.Context, asset sqlcdb.Asset, p
 			continue
 		}
 		verification := fixplan.Verification{
-			Status:  row.ScanStatus,
-			ScanID:  row.ScanID,
-			HeadSHA: row.HeadSha,
+			Status:     row.ScanStatus,
+			ScanID:     row.ScanID,
+			BaseScanID: row.BaseScanID,
+			HeadSHA:    row.HeadSha,
 		}
 		promised := decodeFingerprints(row.PromisedFingerprints)
 		verification.Promised = len(promised)

@@ -430,6 +430,9 @@ func TestFixPlanReadsVerificationCounts(t *testing.T) {
 	if verification.HeadSHA != "head-sha" || verification.ScanID != branchScan.ID {
 		t.Errorf("verification = %+v, want branch scan %d at head-sha", verification, branchScan.ID)
 	}
+	if verification.BaseScanID != baseScanID {
+		t.Errorf("base scan = %d, want %d", verification.BaseScanID, baseScanID)
+	}
 
 	if other := stepFor(t, plan, "minimist"); other.Verification != nil {
 		t.Errorf("minimist verification = %+v, want nil", other.Verification)
