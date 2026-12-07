@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -229,7 +230,7 @@ func TestResolveNPMFromProject(t *testing.T) {
 		{Ecosystem: EcosystemNPM, Name: "range-pinned", Version: "1.2.3"},
 	}
 
-	for _, args := range [][]string{{"install"}, {"i"}, {"add"}, {"ci"}} {
+	for _, args := range [][]string{{"install"}, {"i"}, {"add"}, {"ci"}, {"update"}, {"up"}, {"upgrade"}} {
 		t.Run(args[0], func(t *testing.T) {
 			got := ResolveNPM(dir, args)
 			if got.Source != "package.json" {
@@ -355,5 +356,32 @@ func TestExactNPMVersion(t *testing.T) {
 		if got := exactNPMVersion(input); got != want {
 			t.Fatalf("exactNPMVersion(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestResolveNPMUpdateNamedPackage(t *testing.T) {
+	got := ResolveNPM(t.TempDir(), []string{"update", "evil@1.0.0"})
+	want := []PkgSpec{{Ecosystem: EcosystemNPM, Name: "evil", Version: "1.0.0"}}
+	if got.Command != "update" || !reflect.DeepEqual(got.Specs, want) {
+		t.Fatalf("ResolveNPM(update evil@1.0.0) = %+v, want %+v", got, want)
+	}
+}
+
+func TestResolveNPMExecIsIncomplete(t *testing.T) {
+	for _, args := range [][]string{{"exec", "evil"}, {"x", "evil"}} {
+		got := ResolveNPM(t.TempDir(), args)
+		if !got.Incomplete || len(got.Unresolved) != 1 || len(got.Specs) != 0 {
+			t.Fatalf("ResolveNPM(%v) = %+v, want an incomplete resolution with no specs", args, got)
+		}
+		if strings.Contains(got.Unresolved[0], "evil") {
+			t.Fatalf("unresolved reason echoes the argument: %q", got.Unresolved[0])
+		}
+	}
+}
+
+func TestResolveNPMUnknownGlobalOptionIsIncomplete(t *testing.T) {
+	got := ResolveNPM(t.TempDir(), []string{"--made-up-flag", "value", "install", "evil@1.0.0"})
+	if !got.Incomplete || len(got.Specs) != 0 {
+		t.Fatalf("ResolveNPM(unknown option) = %+v, want an incomplete resolution", got)
 	}
 }

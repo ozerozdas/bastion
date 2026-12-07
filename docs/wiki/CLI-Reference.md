@@ -180,12 +180,14 @@ Before npm runs, the guard:
    a `.npmrc` that points at another registry or sets `ignore-scripts=false`, and
    dependencies that are git or tarball references. These are warnings only:
    they never block by themselves.
-2. **Resolves what would install.** `install`/`i`/`add` use the package
-   arguments; a bare install and `ci` use `package.json`
-   (`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`)
-   with exact versions from `package-lock.json`. An argument that is not a
-   registry package (a git URL, a tarball, a local path) is reported as
-   `not matched`, never guessed.
+2. **Resolves what would install.** `install`/`i`/`add` and `update`/`up`/`upgrade`
+   use the package arguments; without arguments, and for `ci`, every package in
+   `package-lock.json` (transitive dependencies included) plus any
+   `package.json` dependency the lockfile does not pin. A package named without
+   an exact version is matched against every advisory for that name. An
+   argument that is not a registry package (a git URL, a tarball, a local path),
+   an npm option the guard does not recognize, and `npm exec`/`npm x` make the
+   resolution **incomplete**: reported as `not matched`, never guessed.
 3. **Matches** those packages and the resolved extension/MCP inventory against
    the local malware index. This adds no network call: with the index on, the
    guard may start the same daily-budgeted background refresh the rest of
@@ -209,6 +211,8 @@ The fail policy:
 - A **miss on a fresh, available index** proceeds.
 - A **missing or stale index** warns and proceeds interactively. With
   `--strict`, or when `CI` is set, it fails closed instead.
+- An **incomplete resolution** warns and proceeds interactively; with
+  `--strict`, or when `CI` is set, it fails closed.
 - `--no-guard` proceeds without checking.
 - With nothing to check (for example `bastion guard npm run build` on a machine
   with no installed inventory), the guard proceeds and still reports static

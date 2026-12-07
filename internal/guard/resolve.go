@@ -27,6 +27,19 @@ var npmInstallCommands = map[string]struct{}{
 	"install": {},
 	"i":       {},
 	"add":     {},
+	// update can move any dependency to a newer version, so it resolves like
+	// a bare install: every package of the project.
+	"update":  {},
+	"up":      {},
+	"upgrade": {},
+}
+
+// npmUncheckedFetchCommands fetch and run packages the guard does not resolve
+// yet (npx-style execution). They are reported as incomplete: a warning
+// interactively, a block under --strict or CI.
+var npmUncheckedFetchCommands = map[string]struct{}{
+	"exec": {},
+	"x":    {},
 }
 
 // npmValueFlags take the next argument as their value, so that argument is not
@@ -187,8 +200,21 @@ type Resolution struct {
 // dependencies) plus any manifest dependency the lockfile does not pin.
 // Anything it cannot map exactly is reported as unresolved, never guessed.
 func ResolveNPM(dir string, args []string) Resolution {
-	command, rest, ok := npmInstallCommand(args)
+	command, rest, ok, unknownOption := npmInstallCommand(args)
+	if unknownOption {
+		return Resolution{
+			Unresolved: []string{"an npm option before the command is not recognized"},
+			Incomplete: true,
+		}
+	}
 	if !ok {
+		if _, fetches := npmUncheckedFetchCommands[command]; fetches {
+			return Resolution{
+				Command:    command,
+				Unresolved: []string{"npm " + command + " is not checked by the guard"},
+				Incomplete: true,
+			}
+		}
 		return Resolution{}
 	}
 	if command == npmCICommand {
@@ -212,7 +238,7 @@ func ResolveNPM(dir string, args []string) Resolution {
 // npmInstallCommand finds the install subcommand, skipping the global options
 // that precede it. It reports false for any other npm command, so a `run`,
 // `test` or `publish` invocation is forwarded without a package check.
-func npmInstallCommand(args []string) (command string, rest []string, ok bool) {
+func npmInstallCommand(args []string) (command string, rest []string, ok, unknownOption bool) {
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -243,16 +269,16 @@ func npmInstallCommand(args []string) (command string, rest []string, ok bool) {
 			i++
 			continue
 		}
-		return "", nil, false
+		return "", nil, false, true
 	}
 	if i >= len(args) {
-		return "", nil, false
+		return "", nil, false, false
 	}
 	command = args[i]
 	if command != npmCICommand && !isNPMInstallCommand(command) {
-		return "", nil, false
+		return command, nil, false, false
 	}
-	return command, args[i+1:], true
+	return command, args[i+1:], true, false
 }
 
 func isNPMInstallCommand(command string) bool {
