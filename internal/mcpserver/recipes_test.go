@@ -108,11 +108,18 @@ type recipeAssetList struct {
 }
 
 type recipeFindingItem struct {
-	ID           int64  `json:"id"`
-	Fingerprint  string `json:"fingerprint"`
-	RuleID       string `json:"rule_id"`
-	FixedVersion string `json:"fixed_version"`
-	Status       string `json:"status"`
+	ID              int64  `json:"id"`
+	Fingerprint     string `json:"fingerprint"`
+	RuleID          string `json:"rule_id"`
+	Severity        string `json:"severity"`
+	PackageName     string `json:"package_name"`
+	Location        string `json:"location"`
+	FixedVersion    string `json:"fixed_version"`
+	Status          string `json:"status"`
+	DecidedBy       string `json:"decided_by"`
+	Reason          string `json:"reason"`
+	ExpiresAt       string `json:"expires_at"`
+	FirstSeenScanID *int64 `json:"first_seen_scan_id"`
 }
 
 type recipeFindingList struct {
@@ -126,11 +133,20 @@ type recipeSeverityCounts struct {
 	Low      int `json:"low"`
 }
 
+type recipeFactor struct {
+	Name   string  `json:"name"`
+	Value  float64 `json:"value"`
+	Detail string  `json:"detail"`
+}
+
 type recipeFixPlanStep struct {
-	Package       string  `json:"package"`
-	TargetVersion string  `json:"target_version"`
-	FindingCount  int     `json:"finding_count"`
-	FindingIDs    []int64 `json:"finding_ids"`
+	Ecosystem      string               `json:"ecosystem"`
+	Package        string               `json:"package"`
+	TargetVersion  string               `json:"target_version"`
+	FindingCount   int                  `json:"finding_count"`
+	SeverityCounts recipeSeverityCounts `json:"severity_counts"`
+	FindingIDs     []int64              `json:"finding_ids"`
+	Factors        []recipeFactor       `json:"factors"`
 }
 
 type recipeFixPlan struct {
@@ -198,6 +214,17 @@ func TestRecipeTriage(t *testing.T) {
 		len(step.FindingIDs) != 1 || step.FindingIDs[0] != critical.Data.Findings[0].ID {
 		t.Errorf("libbar step = %+v, want target 3.0.1 closing finding %d",
 			step, critical.Data.Findings[0].ID)
+	}
+	if step.Ecosystem != "go" || step.SeverityCounts.Critical != 1 {
+		t.Errorf("libbar ecosystem/severity_counts = %q/%+v, want go with 1 critical",
+			step.Ecosystem, step.SeverityCounts)
+	}
+	// The triage recipe explains the order with the score factors.
+	if len(step.Factors) == 0 {
+		t.Fatal("libbar step has no factors")
+	}
+	if step.Factors[0].Name != "severity" || step.Factors[0].Value != 10 || step.Factors[0].Detail == "" {
+		t.Errorf("first factor = %+v, want the severity weight 10 with a detail", step.Factors[0])
 	}
 
 	diff := call[envelope[recipeDiff]](t, session, "diff_scans", map[string]any{
@@ -270,6 +297,50 @@ func TestRecipeSuppressions(t *testing.T) {
 	})
 	if open.Data.Total != 1 || open.Data.Findings[0].Status != "open" {
 		t.Fatalf("secret findings = %+v, want the leaked key still open", open.Data)
+	}
+
+	// Workflow: close one finding now. The recipe sets a state with a reason and
+	// an expiry, confirms it through list_findings, then reopens it.
+	closed := call[struct {
+		Updated   int    `json:"updated"`
+		DecidedBy string `json:"decided_by"`
+	}](t, session, "set_finding_state", map[string]any{
+		"asset_id":     demo.asset.ID,
+		"fingerprints": []string{fingerprint},
+		"state":        "accepted_risk",
+		"reason":       "tests/a/Dockerfile is a fixture, accepted until the next release",
+		"expires_at":   "2030-01-01",
+	})
+	if closed.Updated != 1 || closed.DecidedBy != "agent" {
+		t.Fatalf("set_finding_state = %+v, want one agent decision", closed)
+	}
+	ignoredNow := call[envelope[recipeFindingList]](t, session, "list_findings", map[string]any{
+		"asset_id": demo.asset.ID, "status": "ignored",
+	})
+	if ignoredNow.Data.Total != 1 || !hasFingerprint(ignoredNow.Data.Findings, fingerprint) {
+		t.Fatalf("ignored after set_finding_state = %+v, want %s", ignoredNow.Data, fingerprint)
+	}
+	decision := ignoredNow.Data.Findings[0]
+	if decision.Status != "ignored" || decision.DecidedBy != "agent" ||
+		decision.Reason == "" || decision.ExpiresAt == "" {
+		t.Errorf("decision = %+v, want an agent decision with its reason and expiry", decision)
+	}
+
+	reopened := call[struct {
+		Cleared int `json:"cleared"`
+	}](t, session, "clear_finding_state", map[string]any{
+		"asset_id": demo.asset.ID, "fingerprints": []string{fingerprint},
+	})
+	if reopened.Cleared != 1 {
+		t.Fatalf("clear_finding_state = %+v, want one decision removed", reopened)
+	}
+	stillOpen := call[envelope[recipeFindingList]](t, session, "list_findings", map[string]any{
+		"asset_id": demo.asset.ID, "status": "open", "type": "misconfig", "query": "tests/",
+	})
+	if stillOpen.Data.Total != 1 || stillOpen.Data.Findings[0].Fingerprint != fingerprint ||
+		stillOpen.Data.Findings[0].Status != "open" {
+		t.Fatalf("open after clear_finding_state = %+v, want %s open again",
+			stillOpen.Data, fingerprint)
 	}
 }
 
@@ -350,6 +421,40 @@ func TestRecipeExplainDiff(t *testing.T) {
 			diff.Data.Counts)
 	}
 
+	// The recipe's three comparison forms: a scan against its previous
+	// succeeded scan, and an explicit pair, must both return the same evidence.
+	previous := call[envelope[recipeDiff]](t, session, "diff_scans", map[string]any{
+		"scan_id": demo.secondScan,
+	})
+	assertRecipeDiff(t, "scan_id only", previous.Data, demo)
+	explicit := call[envelope[recipeDiff]](t, session, "diff_scans", map[string]any{
+		"scan_id": demo.secondScan, "against_scan_id": demo.firstScan,
+	})
+	assertRecipeDiff(t, "scan_id and against_scan_id", explicit.Data, demo)
+
+	// The fields the recipe tells the agent to report: what each new finding is
+	// and how long a persisting one has persisted.
+	newCriticalItem, ok := findFinding(diff.Data.New, demo.newCritical)
+	if !ok {
+		t.Fatalf("new = %+v, want %s", diff.Data.New, demo.newCritical)
+	}
+	if newCriticalItem.Severity != "critical" || newCriticalItem.PackageName != "libbar" ||
+		newCriticalItem.Location != "go.mod" || newCriticalItem.FixedVersion != "3.0.1" {
+		t.Errorf("new critical = %+v, want critical libbar in go.mod fixed by 3.0.1", newCriticalItem)
+	}
+	if newCriticalItem.FirstSeenScanID == nil || *newCriticalItem.FirstSeenScanID != demo.secondScan {
+		t.Errorf("new critical first_seen_scan_id = %v, want %d",
+			newCriticalItem.FirstSeenScanID, demo.secondScan)
+	}
+	persistingItem, ok := findFinding(diff.Data.Persisting, demo.persistingRule)
+	if !ok {
+		t.Fatalf("persisting = %+v, want %s", diff.Data.Persisting, demo.persistingRule)
+	}
+	if persistingItem.FirstSeenScanID == nil || *persistingItem.FirstSeenScanID != demo.firstScan {
+		t.Errorf("persisting %s first_seen_scan_id = %v, want %d",
+			demo.persistingRule, persistingItem.FirstSeenScanID, demo.firstScan)
+	}
+
 	// The diff alone does not say what to do; the fix plan names the upgrade
 	// for each new finding with a known fix.
 	newCriticalID := findingID(diff.Data.New, demo.newCritical)
@@ -375,6 +480,46 @@ func hasRule(list []recipeFindingItem, ruleID string) bool {
 		}
 	}
 	return false
+}
+
+func hasFingerprint(list []recipeFindingItem, fingerprint string) bool {
+	for _, item := range list {
+		if item.Fingerprint == fingerprint {
+			return true
+		}
+	}
+	return false
+}
+
+func findFinding(list []recipeFindingItem, ruleID string) (recipeFindingItem, bool) {
+	for _, item := range list {
+		if item.RuleID == ruleID {
+			return item, true
+		}
+	}
+	return recipeFindingItem{}, false
+}
+
+// assertRecipeDiff checks that one of the recipe's comparison forms returned
+// the same scan pair, groups and counts as the asset-based call.
+func assertRecipeDiff(t *testing.T, label string, diff recipeDiff, demo recipeProject) {
+	t.Helper()
+
+	if diff.ScanID != demo.secondScan || diff.AgainstScanID != demo.firstScan {
+		t.Errorf("%s: diffed %d against %d, want %d against %d",
+			label, diff.ScanID, diff.AgainstScanID, demo.secondScan, demo.firstScan)
+	}
+	if diff.Counts.New.Critical != 1 || diff.Counts.New.High != 2 ||
+		diff.Counts.Fixed.Critical != 1 || diff.Counts.Persisting.Low != 1 {
+		t.Errorf("%s: counts = %+v, want 1 new critical, 2 new high, 1 fixed critical, 1 persisting low",
+			label, diff.Counts)
+	}
+	if !hasRule(diff.New, demo.newCritical) || !hasRule(diff.Fixed, demo.fixedRule) ||
+		!hasRule(diff.Persisting, demo.persistingRule) {
+		t.Errorf("%s: groups = %+v / %+v / %+v, want %s new, %s fixed, %s persisting",
+			label, diff.New, diff.Fixed, diff.Persisting,
+			demo.newCritical, demo.fixedRule, demo.persistingRule)
+	}
 }
 
 func findingID(list []recipeFindingItem, ruleID string) int64 {

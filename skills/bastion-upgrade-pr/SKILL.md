@@ -46,8 +46,11 @@ request exists unless the user, the UI, or the API response says so.
    - Web UI: the step's **Open PR**, through its confirmation dialog.
    - API: `POST /api/assets/{id}/fix-plan/pull-request` with
      `{ecosystem, package, target, confirm: true}`.
-   Report the `pr_url` and the manifest file it changed. If neither route is
-   available to you, hand the user the exact step values and stop.
+   The 201 body is `{url, number, branch, manifest}`: report `url`, `number`
+   and the `manifest` file it changed. A 409 means the branch already exists;
+   its problem body carries the open pull request's URL as `pr_url`, so report
+   that instead of opening a second one. If neither route is available to you,
+   hand the user the exact step values and stop.
 5. Verify before merge, in the UI (**Verify** on the step) or with
    `POST /api/assets/{id}/fix-plan/verify` and the same step values. It scans
    the pull request head and reports how many promised findings it closes and
