@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -340,7 +341,7 @@ func resolveManaged(m manager, dir string, args []string) Resolution {
 		return resolveManagedProject(m, dir, command, ambiguous, ambiguousReason)
 	}
 	if _, installs := m.install[command]; !installs {
-		return resolveManagedNonInstall(m, command)
+		return resolveManagedNonInstall(m, dir, command)
 	}
 
 	specs, unresolved := argumentSpecs(rest, m.valueFlags, m.packageValueFlags, m.boolFlags, managerArgumentSpec)
@@ -366,8 +367,19 @@ func resolveManaged(m manager, dir string, args []string) Resolution {
 // ResolveNPM: its command surface is much larger (view, link, patch, pkg, …) and
 // M1 forwards those, so switching only this family keeps the two paths honest
 // about what each one knows.
-func resolveManagedNonInstall(m manager, command string) Resolution {
+//
+// Two common unknown tokens do run something local rather than fetch a package:
+// a package.json script (`pnpm dev`, `yarn tsc`, `bun dev`) and, for bun, an
+// existing source file (`bun ./index.ts`). Both proceed with nothing to check.
+// Everything else stays incomplete.
+func resolveManagedNonInstall(m manager, dir, command string) Resolution {
 	if _, known := m.nonInstall[command]; known {
+		return Resolution{}
+	}
+	if runsProjectScript(dir, command) {
+		return Resolution{}
+	}
+	if m.name == "bun" && isProjectFile(dir, command) {
 		return Resolution{}
 	}
 	return Resolution{
@@ -375,6 +387,33 @@ func resolveManagedNonInstall(m manager, command string) Resolution {
 		Unresolved: []string{m.name + " " + command + " is not checked by the guard"},
 		Incomplete: true,
 	}
+}
+
+// runsProjectScript reports whether name is a key of the project's package.json
+// "scripts". The managers run these with the same first-token syntax as their
+// own subcommands (`pnpm dev`, `yarn build`).
+func runsProjectScript(dir, name string) bool {
+	manifest, ok := readProjectManifest(dir)
+	if !ok {
+		return false
+	}
+	_, ok = manifest.Scripts[name]
+	return ok
+}
+
+// isProjectFile reports whether name is an existing file in the project
+// directory, which is what `bun <file>` executes. An absolute path is taken as
+// it is; a relative one is looked up under dir.
+func isProjectFile(dir, name string) bool {
+	path := name
+	if !filepath.IsAbs(path) {
+		if dir == "" {
+			return false
+		}
+		path = filepath.Join(dir, path)
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // resolveManagedNested resolves the command a prefix subcommand runs (pnpm
