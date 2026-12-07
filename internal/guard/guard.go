@@ -17,13 +17,15 @@ const (
 )
 
 // OSV ecosystems the inventory resolves to. They are the raw dataset strings,
-// not Trivy scanner names, so the index key matches exactly.
+// not Trivy scanner names, so the index key matches exactly. The OSSF records
+// file extensions under "VSCode" and "VSCode:https://open-vsx.org"; those
+// exact values are what the index is keyed on (internal/malwaredb/index.go).
 const (
 	// EcosystemVSCode is the VS Code Marketplace ecosystem.
-	EcosystemVSCode = "vscode"
+	EcosystemVSCode = "VSCode"
 	// EcosystemOpenVSX is the Open VSX ecosystem used by VSCodium and other
 	// Code forks.
-	EcosystemOpenVSX = "vscode:open-vsx.org"
+	EcosystemOpenVSX = "VSCode:https://open-vsx.org"
 	// EcosystemNPM is the npm registry (also what npx and bunx run).
 	EcosystemNPM = "npm"
 	// EcosystemPyPI is Python's package index (also what uvx and pipx run).

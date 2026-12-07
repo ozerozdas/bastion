@@ -8,7 +8,7 @@
       "source": "../../testdata/guard/home/.vscode/extensions",
       "name": "clean.ext",
       "version": "1.2.3",
-      "ecosystem": "vscode",
+      "ecosystem": "VSCode",
       "checked": true
     },
     {
@@ -16,7 +16,7 @@
       "source": "../../testdata/guard/home/.vscode/extensions",
       "name": "evil.publisher",
       "version": "2.0.0",
-      "ecosystem": "vscode",
+      "ecosystem": "VSCode",
       "checked": true,
       "matches": [
         {

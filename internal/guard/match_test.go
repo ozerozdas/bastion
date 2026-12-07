@@ -9,6 +9,18 @@ import (
 	"github.com/ozerozdas/bastion/internal/malwaredb"
 )
 
+// TestExtensionEcosystemsMatchDataset pins the constants to the values the
+// OSSF records carry. The index is keyed on the record string, so a Trivy-style
+// "vscode" name would silently never match in production.
+func TestExtensionEcosystemsMatchDataset(t *testing.T) {
+	if EcosystemVSCode != "VSCode" {
+		t.Fatalf("EcosystemVSCode = %q, want the dataset's %q", EcosystemVSCode, "VSCode")
+	}
+	if EcosystemOpenVSX != "VSCode:https://open-vsx.org" {
+		t.Fatalf("EcosystemOpenVSX = %q, want the dataset's %q", EcosystemOpenVSX, "VSCode:https://open-vsx.org")
+	}
+}
+
 // fakeMatcher answers from a map keyed by "ecosystem|name|version" and records
 // every lookup, so a test can prove which ecosystems were queried.
 type fakeMatcher struct {
@@ -30,8 +42,8 @@ func TestMatchInventoryChecksExtensionsAgainstBothEcosystems(t *testing.T) {
 	matcher := &fakeMatcher{
 		checked: true,
 		hits: map[string][]malwaredb.Match{
-			"vscode|evil.publisher|2.0.0":              {{ID: "MAL-2026-0003", Summary: "Marketplace"}},
-			"vscode:open-vsx.org|evil.publisher|2.0.0": {{ID: "MAL-2026-0004", Summary: "Open VSX"}},
+			"VSCode|evil.publisher|2.0.0":                      {{ID: "MAL-2026-0003", Summary: "Marketplace"}},
+			"VSCode:https://open-vsx.org|evil.publisher|2.0.0": {{ID: "MAL-2026-0004", Summary: "Open VSX"}},
 		},
 	}
 
@@ -44,10 +56,10 @@ func TestMatchInventoryChecksExtensionsAgainstBothEcosystems(t *testing.T) {
 	}
 
 	if want := []string{
-		"vscode|evil.publisher|2.0.0",
-		"vscode:open-vsx.org|evil.publisher|2.0.0",
-		"vscode|clean.ext|1.0.0",
-		"vscode:open-vsx.org|clean.ext|1.0.0",
+		"VSCode|evil.publisher|2.0.0",
+		"VSCode:https://open-vsx.org|evil.publisher|2.0.0",
+		"VSCode|clean.ext|1.0.0",
+		"VSCode:https://open-vsx.org|clean.ext|1.0.0",
 	}; !reflect.DeepEqual(matcher.calls, want) {
 		t.Fatalf("calls = %v, want %v", matcher.calls, want)
 	}
@@ -70,8 +82,8 @@ func TestMatchInventoryDeduplicatesMatches(t *testing.T) {
 	matcher := &fakeMatcher{
 		checked: true,
 		hits: map[string][]malwaredb.Match{
-			"vscode|ext|1.0.0":              {{ID: "MAL-2026-0001", Summary: "one"}},
-			"vscode:open-vsx.org|ext|1.0.0": {{ID: "MAL-2026-0001", Summary: "one"}},
+			"VSCode|ext|1.0.0":                      {{ID: "MAL-2026-0001", Summary: "one"}},
+			"VSCode:https://open-vsx.org|ext|1.0.0": {{ID: "MAL-2026-0001", Summary: "one"}},
 		},
 	}
 

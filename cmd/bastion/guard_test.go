@@ -36,7 +36,7 @@ func guardFixtureDeps() guardInventoryDeps {
 			"../../testdata/guard/home/.codeium/windsurf/mcp_config.json",
 		},
 		matcher: fakeGuardMatcher{hits: map[string][]malwaredb.Match{
-			"vscode|evil.publisher|2.0.0": {{ID: "MAL-2026-0003", Summary: "Malicious VS Code extension"}},
+			"VSCode|evil.publisher|2.0.0": {{ID: "MAL-2026-0003", Summary: "Malicious VS Code extension"}},
 			"npm|evil-mcp|1.0.0":          {{ID: "MAL-2026-0401", Summary: "Malicious MCP server package"}},
 		}},
 		index: malwaredb.Status{

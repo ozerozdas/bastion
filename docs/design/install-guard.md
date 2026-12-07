@@ -51,8 +51,8 @@ and `version`:
 | VS Code | macOS `~/.vscode/extensions` · Linux `~/.vscode/extensions` · Windows `%USERPROFILE%\.vscode\extensions` |
 | Cursor / Windsurf / other Code forks | `<same base>/extensions` (`~/.cursor`, `~/.windsurf`, …) — one configurable root, defaulting to VS Code |
 
-Extensions match the `vscode` (Marketplace) and `vscode:open-vsx.org` ecosystems the
-dataset already carries. The publisher/name/version from `package.json` maps directly
+Extensions match the `VSCode` (Marketplace) and `VSCode:https://open-vsx.org` ecosystems
+the dataset already carries. The publisher/name/version from `package.json` maps directly
 onto those records.
 
 **MCP servers** — read the `mcpServers` map from the clients' config files:
