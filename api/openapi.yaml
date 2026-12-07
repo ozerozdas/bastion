@@ -1259,6 +1259,91 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /api/assets/{id}/fix-plan/verify:
+    post:
+      operationId: verifyFixPlanPullRequest
+      summary: Scan a fix plan pull request's head commit.
+      description: |
+        Verification (#207) scans the head commit of the pull request recorded
+        for one fix plan step, as a branch scan, and compares that scan with the
+        asset's current default-branch scan. The result answers how many of the
+        step's promised findings the pull request closes and what it introduces
+        on the way.
+
+        The verification queues a scan, so it answers `202`: the outcome appears
+        on the step's `verification` in `GET /api/assets/{id}/fix-plan` once the
+        scan finishes. `ecosystem`, `package` and `target` must match a step of
+        the asset's current fix plan exactly; bastion recomputes the plan and
+        never trusts a client-supplied branch or commit. The step must already
+        have a recorded pull request, since that is what gets scanned.
+      tags: [findings]
+      parameters:
+        - $ref: "#/components/parameters/AssetID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FixPlanVerificationRequest"
+      responses:
+        "202":
+          description: The verification was queued; its scan runs in the background.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FixPlanVerification"
+        "400":
+          description: |
+            A field is empty, the asset id is not a positive integer, or no step
+            of the current plan matches `ecosystem`, `package` and `target`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: The asset does not exist.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: |
+            The step has no recorded pull request to scan, or the asset has no
+            succeeded scan to compare the branch against.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "421":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: |
+            The asset cannot be verified (not a repository, no GitHub
+            connection, unsupported connection kind).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "502":
+          description: GitHub failed the request; the detail carries the hint.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: |
+            The server was built without the scan pipeline or the GitHub client
+            the verification needs.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /api/assets/{id}/link:
     put:
       operationId: setAssetLink
@@ -4805,6 +4890,8 @@ components:
             minimum: 1
         pull_request:
           $ref: "#/components/schemas/FixPlanPullRequest"
+        verification:
+          $ref: "#/components/schemas/FixPlanVerification"
         max_epss:
           $ref: "#/components/schemas/EPSSScore"
         score:
@@ -4952,6 +5039,79 @@ components:
           description: |
             The repository-relative manifest the pull request changed, such as
             `package.json` or `services/api/go.mod`.
+    FixPlanVerification:
+      type: object
+      title: FixPlanVerification
+      description: |
+        The outcome of scanning a fix plan pull request's head commit (#207),
+        compared with the asset's default-branch scan. Present on a step only
+        once a verification was queued. `closed` and `introduced` are meaningful
+        only when `status` is `succeeded`; before that they are `0`.
+      additionalProperties: false
+      required:
+        [status, scan_id, head_sha, promised, closed, introduced, introduced_finding_ids]
+      properties:
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+        scan_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            The branch scan the verification queued. It carries the pull
+            request's head commit as its ref override, so it never becomes the
+            asset's current scan.
+        head_sha:
+          type: string
+          pattern: "^[0-9a-f]{40}$"
+          description: |
+            The pull request branch's commit the scan was queued for, resolved
+            on GitHub when the verification started.
+        promised:
+          type: integer
+          minimum: 0
+          description: How many of the step's findings the verification asks the scan to close.
+        closed:
+          type: integer
+          minimum: 0
+          description: How many promised findings the branch scan no longer reports.
+        introduced:
+          type: integer
+          minimum: 0
+          description: |
+            How many vulnerability findings the branch scan reports that the
+            default-branch scan did not; `introduced_finding_ids` names them.
+            Other finding types (such as outdated packages) are not counted.
+        introduced_finding_ids:
+          type: array
+          description: The introduced findings, by id. Empty when there are none.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+    FixPlanVerificationRequest:
+      type: object
+      title: FixPlanVerificationRequest
+      description: |
+        One fix plan step to verify (#207). The three identifiers must match a
+        step of the asset's current plan; the step's recorded pull request is
+        what gets scanned.
+      additionalProperties: false
+      required: [ecosystem, package, target]
+      properties:
+        ecosystem:
+          type: string
+          minLength: 1
+          examples: ["npm", "go"]
+        package:
+          type: string
+          minLength: 1
+          examples: ["lodash"]
+        target:
+          type: string
+          minLength: 1
+          description: The step's exact target version.
+          examples: ["4.17.21"]
     Dashboard:
       type: object
       title: Dashboard

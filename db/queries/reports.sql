@@ -31,7 +31,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND f.status = 'open'
   AND (fs.id IS NULL OR fs.expires_at <= CAST(sqlc.arg(now) AS TEXT))
@@ -62,7 +66,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND f.status = 'open'
   AND (fs.id IS NULL OR fs.expires_at <= CAST(sqlc.arg(now) AS TEXT))
@@ -128,7 +136,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND f.status = 'open'
   AND (fs.id IS NULL OR fs.expires_at <= CAST(sqlc.arg(now) AS TEXT))
@@ -151,7 +163,11 @@ WITH ranked AS (
         ROW_NUMBER() OVER (PARTITION BY s.asset_id ORDER BY s.id DESC) AS scan_rank
     FROM scans s
     JOIN assets a ON a.id = s.asset_id
-    WHERE a.archived_at IS NULL AND s.status = 'succeeded'
+    WHERE a.archived_at IS NULL
+      AND s.status = 'succeeded'
+      -- A branch scan (fix plan verification, #207) describes a pull request,
+      -- not the asset's history.
+      AND s.ref_override IS NULL
 )
 SELECT
     r.asset_id,
@@ -205,6 +221,9 @@ WHERE a.archived_at IS NULL
       SELECT MAX(s2.id)
       FROM scans s2
       WHERE s2.asset_id = s.asset_id
+        -- A branch scan (fix plan verification, #207) is not the asset's last
+        -- scan.
+        AND s2.ref_override IS NULL
   )
 ORDER BY s.asset_id;
 
@@ -282,6 +301,9 @@ LEFT JOIN scans s
        SELECT MAX(s2.id)
        FROM scans s2
        WHERE s2.asset_id = a.id
+         -- A branch scan (fix plan verification, #207) is not the asset's last
+         -- scan.
+         AND s2.ref_override IS NULL
    )
 LEFT JOIN scanner_runs sr ON sr.scan_id = s.id
 WHERE a.archived_at IS NULL
@@ -321,7 +343,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND f.status = 'open'
   AND (st.id IS NULL OR st.expires_at <= CAST(sqlc.arg(now) AS TEXT))
@@ -349,6 +375,9 @@ WITH ranked AS (
     JOIN assets a ON a.id = s.asset_id
     WHERE a.archived_at IS NULL
       AND s.status = 'succeeded'
+      -- A branch scan (fix plan verification, #207) describes a pull request,
+      -- not the asset's history.
+      AND s.ref_override IS NULL
       AND s.finished_at IS NOT NULL
       AND CAST(date(s.finished_at) AS TEXT) >= CAST(sqlc.arg(since) AS TEXT)
 ),
@@ -424,7 +453,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND f.status = 'open'
   AND (st.id IS NULL OR st.expires_at <= CAST(sqlc.arg(now) AS TEXT))
@@ -468,7 +501,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND f.type = 'license'
   AND f.status = 'open'

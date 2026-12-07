@@ -391,7 +391,10 @@ func (m *Manager) finish(job *scanJob, res store.ScanResult, targetRef, status, 
 	// goroutine so an external service never delays the worker, and it gets no
 	// scan context: the job's context is canceled as soon as the worker moves
 	// on.
-	if status == store.ScanStatusSucceeded && m.notify != nil {
+	//
+	// A branch scan (fix plan verification, #207) is not the asset's scan, so
+	// its findings must not trigger the asset's "new findings" alert.
+	if status == store.ScanStatusSucceeded && m.notify != nil && job.asset.RefOverride == "" {
 		go m.notify.ScanSucceeded(job.scanID, job.asset.ID)
 	}
 }

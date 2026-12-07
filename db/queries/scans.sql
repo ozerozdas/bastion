@@ -1,8 +1,9 @@
 -- name: CreateScan :one
-INSERT INTO scans (asset_id, target_ref, status, "trigger", started_at)
+INSERT INTO scans (asset_id, target_ref, ref_override, status, "trigger", started_at)
 VALUES (
     sqlc.arg(asset_id),
     sqlc.narg(target_ref),
+    sqlc.narg(ref_override),
     sqlc.arg(status),
     sqlc.arg(trigger),
     sqlc.arg(started_at)
@@ -19,6 +20,9 @@ SELECT * FROM scans WHERE id = sqlc.arg(id);
 SELECT * FROM scans
 WHERE asset_id = sqlc.arg(asset_id)
   AND status IN ('queued', 'running')
+  -- A branch scan (fix plan verification, #207) does not cover the asset, so
+  -- it must not make a scan request look already queued.
+  AND ref_override IS NULL
 ORDER BY id DESC
 LIMIT 1;
 
@@ -54,13 +58,27 @@ WHERE id = sqlc.arg(id);
 SELECT * FROM scans WHERE asset_id = sqlc.arg(asset_id) ORDER BY id DESC LIMIT sqlc.arg(limit);
 
 -- name: GetPreviousSucceededScan :one
--- The newest succeeded scan of one asset older than the given scan: the default
--- baseline of a diff. sql.ErrNoRows means the given scan is the asset's first
--- succeeded one, so there is nothing to compare against.
+-- The newest succeeded default-branch scan of one asset older than the given
+-- scan: the default baseline of a diff. Branch scans (a fix plan verification,
+-- #207) are skipped: they describe a pull request, not the asset. sql.ErrNoRows
+-- means the given scan is the asset's first succeeded one, so there is nothing
+-- to compare against.
 SELECT * FROM scans
 WHERE asset_id = sqlc.arg(asset_id)
   AND status = 'succeeded'
+  AND ref_override IS NULL
   AND id < sqlc.arg(id)
+ORDER BY id DESC
+LIMIT 1;
+
+-- name: GetLatestSucceededScan :one
+-- The asset's newest succeeded default-branch scan, the scan its open
+-- findings and fix plan are read from. A branch scan is never this scan.
+-- sql.ErrNoRows means the asset has not finished a scan.
+SELECT * FROM scans
+WHERE asset_id = sqlc.arg(asset_id)
+  AND status = 'succeeded'
+  AND ref_override IS NULL
 ORDER BY id DESC
 LIMIT 1;
 

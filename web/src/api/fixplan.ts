@@ -1,5 +1,10 @@
-import { queryOptions, useMutation } from '@tanstack/react-query'
+import {
+  queryOptions,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query'
 
+import { verificationPollInterval } from '../lib/fixplan-verify'
 import { api } from './client'
 import type { components } from './schema'
 
@@ -17,15 +22,29 @@ export type FixPlanPullRequestRequest =
 export type FixPlanPullRequestResult =
   components['schemas']['FixPlanPullRequestResult']
 
+/** FixPlanVerification is one pull request verification, as the plan reports it. */
+export type FixPlanVerification =
+  components['schemas']['FixPlanVerification']
+
+/** FixPlanVerificationRequest is the POST body of a verification (#207). */
+export type FixPlanVerificationRequest =
+  components['schemas']['FixPlanVerificationRequest']
+
 export const fixPlanKey = ['fix-plan'] as const
 
-/** fixPlanQuery reads GET /api/assets/{id}/fix-plan; it stays idle without an asset. */
+/**
+ * fixPlanQuery reads GET /api/assets/{id}/fix-plan; it stays idle without an
+ * asset. While a verification scans, it polls, so the step's outcome appears
+ * without a reload.
+ */
 export function fixPlanQuery(assetId: number | undefined) {
   return queryOptions({
     queryKey: [...fixPlanKey, assetId],
     queryFn: async () =>
       api.get<FixPlan>(`/api/assets/${String(assetId)}/fix-plan`),
     enabled: assetId !== undefined,
+    refetchInterval: (query) =>
+      verificationPollInterval(query.state.data?.steps),
   })
 }
 
@@ -41,5 +60,24 @@ export function useOpenFixPlanPullRequest(assetId: number | undefined) {
         `/api/assets/${String(assetId)}/fix-plan/pull-request`,
         input,
       ),
+  })
+}
+
+/**
+ * useVerifyFixPlanPullRequest scans the recorded pull request's head commit
+ * (#207) and rereads the plan, whose step now carries the verification. The
+ * endpoint answers 202 with the queued verification; the outcome arrives with
+ * the next plan read.
+ */
+export function useVerifyFixPlanPullRequest(assetId: number | undefined) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: FixPlanVerificationRequest) =>
+      api.post<FixPlanVerification>(
+        `/api/assets/${String(assetId)}/fix-plan/verify`,
+        input,
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: [...fixPlanKey, assetId] }),
   })
 }
