@@ -707,6 +707,10 @@ func TestGuardRunsEachPackageManager(t *testing.T) {
 		{pm: "bun", args: []string{"add", "left-pad@1.0.0"}},
 		{pm: "npx", args: []string{"left-pad@1.0.0"}},
 		{pm: "bunx", args: []string{"left-pad@1.0.0"}},
+		{pm: "pip", args: []string{"install", "left-pad==1.0.0"}},
+		{pm: "uv", args: []string{"sync"}},
+		{pm: "pipx", args: []string{"install", "left-pad==1.0.0"}},
+		{pm: "uvx", args: []string{"left-pad@1.0.0"}},
 	}
 
 	for _, tc := range tests {
