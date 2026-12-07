@@ -467,3 +467,181 @@ func TestRunGuardNPMCheckBlocksWithoutExec(t *testing.T) {
 		t.Fatalf("stderr = %q, want empty in --check", out)
 	}
 }
+
+func TestStripGlobalFlags(t *testing.T) {
+	tests := []struct {
+		name          string
+		args          []string
+		wantForwarded []string
+		wantDataDir   string
+		wantCacheDir  string
+		wantFormat    string
+		wantLevel     string
+		wantChanged   bool
+	}{
+		{
+			name:          "before the shim flags",
+			args:          []string{"--data-dir", "D", "--strict", "install", "left-pad"},
+			wantForwarded: []string{"--strict", "install", "left-pad"},
+			wantDataDir:   "D",
+			wantChanged:   true,
+		},
+		{
+			name:          "inline values",
+			args:          []string{"--cache-dir=C", "--log-format=json", "--log-level", "debug", "ci"},
+			wantForwarded: []string{"ci"},
+			wantCacheDir:  "C",
+			wantFormat:    "json",
+			wantLevel:     "debug",
+			wantChanged:   true,
+		},
+		{
+			name:          "between the shim flags",
+			args:          []string{"--offline", "--data-dir", "D", "--strict", "install"},
+			wantForwarded: []string{"--offline", "--strict", "install"},
+			wantDataDir:   "D",
+			wantChanged:   true,
+		},
+		{
+			name:          "nothing after the npm command is stripped",
+			args:          []string{"install", "--data-dir", "D"},
+			wantForwarded: []string{"install", "--data-dir", "D"},
+		},
+		{
+			name:          "an option the shim does not know ends the prefix",
+			args:          []string{"--prefix", "/tmp/project", "--data-dir", "D", "install"},
+			wantForwarded: []string{"--prefix", "/tmp/project", "--data-dir", "D", "install"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := &rootOptions{}
+			forwarded, changed, err := stripGlobalFlags(opts, tc.args)
+			if err != nil {
+				t.Fatalf("stripGlobalFlags: %v", err)
+			}
+			if changed != tc.wantChanged {
+				t.Fatalf("changed = %v, want %v", changed, tc.wantChanged)
+			}
+			if strings.Join(forwarded, "\x00") != strings.Join(tc.wantForwarded, "\x00") {
+				t.Fatalf("forwarded = %v, want %v", forwarded, tc.wantForwarded)
+			}
+			if opts.dataDir != tc.wantDataDir || opts.cacheDir != tc.wantCacheDir ||
+				opts.logFormat != tc.wantFormat || opts.logLevel != tc.wantLevel {
+				t.Fatalf("opts = %+v, want data-dir=%q cache-dir=%q log-format=%q log-level=%q",
+					opts, tc.wantDataDir, tc.wantCacheDir, tc.wantFormat, tc.wantLevel)
+			}
+		})
+	}
+}
+
+func TestStripGlobalFlagsNeedsAValue(t *testing.T) {
+	for _, args := range [][]string{
+		{"--data-dir"},
+		{"--cache-dir"},
+		{"--log-format"},
+		{"--log-level"},
+	} {
+		if _, _, err := stripGlobalFlags(&rootOptions{}, args); err == nil {
+			t.Fatalf("stripGlobalFlags(%v) accepted a missing value", args)
+		}
+	}
+}
+
+// TestGuardNPMAppliesGlobalFlagsInBothPositions runs the real command tree:
+// cobra leaves the root's persistent flags in npm's arguments because the
+// subcommand disables flag parsing, and the shim must apply them itself rather
+// than forwarding them to npm.
+func TestGuardNPMAppliesGlobalFlagsInBothPositions(t *testing.T) {
+	dataDir := t.TempDir()
+	service := malwaredb.New(malwaredb.Config{DataDir: dataDir, CacheDir: filepath.Join(dataDir, "cache")})
+	if err := service.SetEnabled(true); err != nil {
+		t.Fatalf("SetEnabled: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "before the command",
+			args: []string{"--data-dir", dataDir, "guard", "npm", "install", "left-pad@1.0.0"},
+		},
+		{
+			name: "after guard npm",
+			args: []string{"guard", "npm", "--data-dir", dataDir, "install", "left-pad@1.0.0"},
+		},
+		{
+			name: "inline value",
+			args: []string{"guard", "npm", "--data-dir=" + dataDir, "install", "left-pad@1.0.0"},
+		},
+		{
+			name: "after a shim flag",
+			args: []string{"guard", "npm", "--strict", "--data-dir", dataDir, "install", "left-pad@1.0.0"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			execer := &fakeGuardExecer{}
+			opts := &rootOptions{guardNPMDeps: func(o *rootOptions, _ guardShimOptions) (guardNPMDeps, error) {
+				// The index setting lives in --data-dir: reading it here proves
+				// the flag reached the process configuration, not npm.
+				if !newMalwareIndexService(o.paths).Enabled() {
+					t.Errorf("malware index setting was not read from %s", o.paths.DataDir)
+				}
+				deps := guardNPMFixtureDeps(t)
+				deps.execer = execer
+				return deps, nil
+			}}
+			cmd := newRootCmdWithOptions(opts)
+			cmd.SetArgs(tc.args)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if len(execer.calls) != 1 {
+				t.Fatalf("exec calls = %+v, want one", execer.calls)
+			}
+			got := execer.calls[0].args
+			want := []string{"install", "left-pad@1.0.0"}
+			if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+				t.Fatalf("npm args = %v, want %v without bastion's flags", got, want)
+			}
+		})
+	}
+}
+
+// TestGuardNPMKeepsTrailingGlobalFlag: an option after the npm command
+// belongs to npm, which may have a flag of the same name; it is forwarded.
+func TestGuardNPMKeepsTrailingGlobalFlag(t *testing.T) {
+	dataDir := t.TempDir()
+	execer := &fakeGuardExecer{}
+	opts := &rootOptions{guardNPMDeps: func(o *rootOptions, _ guardShimOptions) (guardNPMDeps, error) {
+		if o.paths.DataDir == dataDir {
+			t.Error("a --data-dir after the npm command was applied to bastion")
+		}
+		deps := guardNPMFixtureDeps(t)
+		deps.execer = execer
+		return deps, nil
+	}}
+	args := []string{"guard", "npm", "install", "left-pad@1.0.0", "--data-dir", dataDir}
+	cmd := newRootCmdWithOptions(opts)
+	cmd.SetArgs(args)
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if len(execer.calls) != 1 {
+		t.Fatalf("exec calls = %+v, want one", execer.calls)
+	}
+	want := []string{"install", "left-pad@1.0.0", "--data-dir", dataDir}
+	if strings.Join(execer.calls[0].args, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("npm args = %v, want %v", execer.calls[0].args, want)
+	}
+}

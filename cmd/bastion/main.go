@@ -52,13 +52,22 @@ type rootOptions struct {
 	logLevel  string
 
 	paths app.Paths
+
+	// guardNPMDeps overrides the npm shim's dependency wiring in tests. A nil
+	// value uses newGuardNPMDeps.
+	guardNPMDeps func(*rootOptions, guardShimOptions) (guardNPMDeps, error)
 }
 
 func newRootCmd() *cobra.Command {
+	return newRootCmdWithOptions(&rootOptions{})
+}
+
+// newRootCmdWithOptions builds the command tree around opts, so a test can
+// inject the npm shim's dependencies without touching the real machine.
+func newRootCmdWithOptions(opts *rootOptions) *cobra.Command {
 	// Run every ancestor's PersistentPreRunE, so logging setup (ADR-001)
 	// cannot be skipped by a subcommand that defines its own hook.
 	cobra.EnableTraverseRunHooks = true
-	opts := &rootOptions{}
 
 	// `bastion` with no subcommand runs the local server (§3: "serve (default)").
 	serveOpts := &serveOptions{}

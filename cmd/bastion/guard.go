@@ -107,14 +107,30 @@ func newGuardNPMCmd(opts *rootOptions) *cobra.Command {
 			"a missing or stale index warns and proceeds interactively; --strict or CI\n" +
 			"fails closed instead. A block exits 3 and never runs npm.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			shim, forwarded, help, err := parseGuardShimArgs(args)
+			globalArgs, changed, err := stripGlobalFlags(opts, args)
+			if err != nil {
+				return err
+			}
+			// The root hook ran before this subcommand's flags existed: cobra
+			// never parsed them because npm disables flag parsing. Resolve the
+			// paths and install the logger again with what the user wrote.
+			if changed {
+				if err := opts.persistentPreRunE(cmd, nil); err != nil {
+					return err
+				}
+			}
+			shim, forwarded, help, err := parseGuardShimArgs(globalArgs)
 			if err != nil {
 				return err
 			}
 			if help {
 				return cmd.Help()
 			}
-			deps, err := newGuardNPMDeps(opts, shim)
+			depsFn := newGuardNPMDeps
+			if opts.guardNPMDeps != nil {
+				depsFn = opts.guardNPMDeps
+			}
+			deps, err := depsFn(opts, shim)
 			if err != nil {
 				return err
 			}
@@ -143,6 +159,70 @@ func defaultGuardShimOptions() guardShimOptions {
 		staleAfter: guard.DefaultStaleAfter,
 		format:     guard.FormatTable,
 	}
+}
+
+// stripGlobalFlags removes bastion's persistent flags from the shim-prefix
+// arguments and applies them to opts. The npm subcommand disables flag
+// parsing, so cobra never consumes those flags: they arrive here either
+// before `guard npm` or between `npm` and the npm command. They must not reach
+// npm, which has no --data-dir.
+//
+// Only the shim prefix is read. It ends at the first non-flag argument,
+// "--", a help flag, or an option the shim does not know; everything from
+// there on is npm's and is forwarded untouched, so `npm install --data-dir D`
+// still means npm's own flag.
+func stripGlobalFlags(opts *rootOptions, args []string) (forwarded []string, changed bool, err error) {
+	forwarded = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || arg == "-h" || arg == "--help" ||
+			arg == "-" || !strings.HasPrefix(arg, "-") {
+			return append(forwarded, args[i:]...), changed, nil
+		}
+
+		name, value, inline := strings.Cut(arg, "=")
+		var target *string
+		switch name {
+		case "--data-dir":
+			target = &opts.dataDir
+		case "--cache-dir":
+			target = &opts.cacheDir
+		case "--log-format":
+			target = &opts.logFormat
+		case "--log-level":
+			target = &opts.logLevel
+		}
+		if target != nil {
+			if !inline {
+				if i+1 >= len(args) {
+					return nil, false, fmt.Errorf("guard npm: %s needs a value", name)
+				}
+				value = args[i+1]
+				i++
+			}
+			*target = value
+			changed = true
+			continue
+		}
+
+		switch name {
+		case "--strict", "--offline", "--no-guard", "--check":
+			// A shim boolean: kept for parseGuardShimArgs.
+			forwarded = append(forwarded, arg)
+		case "--allow-stale", "--format":
+			// A shim option with a value: keep the value with it so a value
+			// that looks like a global flag is not misread.
+			forwarded = append(forwarded, arg)
+			if !inline && i+1 < len(args) {
+				forwarded = append(forwarded, args[i+1])
+				i++
+			}
+		default:
+			// Not a shim flag: it and the rest are npm's.
+			return append(forwarded, args[i:]...), changed, nil
+		}
+	}
+	return forwarded, changed, nil
 }
 
 // parseGuardShimArgs reads the shim flags that precede the package manager
