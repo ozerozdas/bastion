@@ -1,0 +1,13 @@
+[project]
+name = "fixture-app"
+version = "0.1.0"
+dependencies = [
+  "requests==2.31.0",
+  "Evil_Pkg==1.0.0",
+  "loose-pkg>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==7.4.0",
+]

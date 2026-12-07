@@ -204,6 +204,10 @@ type Resolution struct {
 	// The specs it did resolve are still checked; the policy decides what an
 	// incomplete resolution means.
 	Incomplete bool
+	// Signals are read-only observations the resolver met while reading the
+	// command line or a requirements file, such as an alternate package index.
+	// They never block by themselves.
+	Signals []ReviewSignal
 }
 
 // ResolveNPM turns an npm command line into the package specs it would install.

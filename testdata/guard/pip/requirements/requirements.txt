@@ -1,0 +1,9 @@
+# Top-level requirements for the guard fixture.
+-r nested.txt
+-c constraints.txt
+--index-url https://example.invalid/simple
+requests==2.31.0
+Evil_Pkg==1.0.0  # PEP 503: matches an advisory for evil-pkg
+loose-pkg>=2,<3
+extra-pkg[cli]==3.2.1
+marked-pkg==4.5.6 ; python_version >= "3.9"

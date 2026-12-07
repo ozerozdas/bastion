@@ -278,6 +278,14 @@ func Resolve(pm, dir string, args []string) Resolution {
 		return resolveManaged(bunManager, dir, args)
 	case "npx", "bunx":
 		return ResolveExecutor(pm, args)
+	case "pip":
+		return ResolvePip(dir, args)
+	case "uv":
+		return ResolveUV(dir, args)
+	case "pipx":
+		return ResolvePipx(dir, args)
+	case "uvx":
+		return resolvePythonExecutor(pm, args)
 	default:
 		return Resolution{}
 	}
