@@ -100,9 +100,10 @@ type Finding struct {
 	// CWE lists the Common Weakness Enumeration ids the finding maps to, as
 	// canonical "CWE-<n>" strings. It is empty when the scanner reported none.
 	CWE []string `json:"cwe,omitempty"`
-	// RulePack names the user rule pack that produced a SAST finding (#205).
-	// It is empty for bundled rules and for every other finding type. It is
-	// provenance only and is deliberately excluded from Fingerprint.
+	// RulePack names the user rule pack that produced a SAST or Trivy
+	// misconfiguration finding (#205). It is empty for bundled rules and for
+	// every other finding type. It is provenance only and is deliberately
+	// excluded from Fingerprint.
 	RulePack string `json:"rule_pack,omitempty"`
 
 	// Scanner is the primary scanner: the one whose fingerprint is stored and

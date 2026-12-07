@@ -330,6 +330,7 @@ func newServerScanManager(ctx context.Context, db *sql.DB, paths app.Paths, conc
 		Options: scanners.Options{
 			CacheDir: paths.TrivyCacheDir(),
 			HMACKey:  hmacKey,
+			DataDir:  paths.DataDir,
 		},
 		Advisories:   advisories,
 		MalwareIndex: malwareIndex,

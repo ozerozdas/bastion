@@ -26,6 +26,10 @@ func (s *Scanner) Normalize(raw *scanners.RawResult, asset findings.Asset) ([]fi
 		return nil, nil, fmt.Errorf("trivy: decode report: %w", err)
 	}
 
+	// A filesystem scan with user Rego packs carries the namespace→pack map
+	// (see packNamespaces). Without it every misconfiguration stays unattributed.
+	namespaces, _ := raw.Data.(map[string]string)
+
 	// License entries do not carry versions; look them up in the package
 	// inventory by package name (plus ecosystem when the report states one).
 	versions := packageVersions(report)
@@ -101,7 +105,10 @@ func (s *Scanner) Normalize(raw *scanners.RawResult, asset findings.Asset) ([]fi
 				Location:    location,
 				Description: description,
 				References:  references(m.PrimaryURL, m.References),
-				Scanner:     s.Name(),
+				// RulePack is provenance only and excluded from Fingerprint,
+				// so adding or renaming a pack never makes a finding look new.
+				RulePack: packForNamespace(namespaces, m.Namespace),
+				Scanner:  s.Name(),
 			}
 			f.Fingerprint = findings.Fingerprint(asset.ID, f)
 			fs = append(fs, f)
@@ -421,6 +428,7 @@ type cvssScore struct {
 
 type misconfig struct {
 	ID            string        `json:"ID"`
+	Namespace     string        `json:"Namespace"`
 	Title         string        `json:"Title"`
 	Description   string        `json:"Description"`
 	Message       string        `json:"Message"`

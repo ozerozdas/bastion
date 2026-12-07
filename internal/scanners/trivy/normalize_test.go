@@ -55,6 +55,89 @@ func TestNormalizeGolden(t *testing.T) {
 	}
 }
 
+// misconfigPackFixture is a recorded Trivy filesystem report: one check from a
+// user pack (Namespace user.mypack) and one built-in Dockerfile check.
+const misconfigPackFixture = `{
+	"SchemaVersion": 2,
+	"ArtifactType": "filesystem",
+	"Results": [
+		{
+			"Target": "deploy/app.yaml",
+			"Class": "config",
+			"Type": "kubernetes",
+			"Misconfigurations": [
+				{
+					"Type": "Kubernetes Security Check",
+					"ID": "USR-001",
+					"Title": "Workload runs as root",
+					"Description": "The pod does not set runAsNonRoot.",
+					"Message": "Container is running as root.",
+					"Namespace": "user.mypack",
+					"Severity": "HIGH",
+					"PrimaryURL": "https://example.invalid/USR-001",
+					"CauseMetadata": {"Resource": "Deployment/app"}
+				},
+				{
+					"Type": "Dockerfile Security Check",
+					"ID": "DS-0004",
+					"Title": "Specify a tag in the FROM instruction",
+					"Description": "The FROM instruction should pin a tag.",
+					"Message": "FROM does not pin a tag.",
+					"Namespace": "builtin.dockerfile.DS004",
+					"Severity": "LOW",
+					"CauseMetadata": {"Resource": "Dockerfile"}
+				}
+			]
+		}
+	]
+}`
+
+// TestNormalizeAttributesMisconfigRulePack pins pack attribution: a result in a
+// pack's namespace carries its name, a built-in result stays empty, and the
+// pack is provenance only, so the fingerprint is unchanged.
+func TestNormalizeAttributesMisconfigRulePack(t *testing.T) {
+	asset := findings.Asset{ID: 7, Kind: findings.AssetKindPath, DisplayName: "fixture"}
+	raw := &scanners.RawResult{
+		Scanner: "trivy",
+		Version: Version,
+		Raw:     []byte(misconfigPackFixture),
+		Data:    map[string]string{"user.mypack": "mypack"},
+	}
+	fs, _, err := New().Normalize(raw, asset)
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	byRule := make(map[string]findings.Finding, len(fs))
+	for _, f := range fs {
+		byRule[f.RuleID] = f
+	}
+	if got := byRule["USR-001"].RulePack; got != "mypack" {
+		t.Fatalf("USR-001 rule pack = %q, want mypack", got)
+	}
+	if got := byRule["DS-0004"].RulePack; got != "" {
+		t.Fatalf("DS-0004 rule pack = %q, want empty (built-in)", got)
+	}
+
+	// The same findings without the pack map must fingerprint identically.
+	bare, _, err := New().Normalize(&scanners.RawResult{
+		Scanner: "trivy",
+		Version: Version,
+		Raw:     []byte(misconfigPackFixture),
+	}, asset)
+	if err != nil {
+		t.Fatalf("Normalize without packs: %v", err)
+	}
+	packPrint := make(map[string]string, len(bare))
+	for _, f := range bare {
+		packPrint[f.RuleID] = f.Fingerprint
+	}
+	for _, f := range fs {
+		if got := packPrint[f.RuleID]; got != f.Fingerprint {
+			t.Errorf("%s fingerprint with pack = %q, without = %q", f.RuleID, f.Fingerprint, got)
+		}
+	}
+}
+
 func TestMaxCVSSIsDeterministic(t *testing.T) {
 	tests := []struct {
 		name   string

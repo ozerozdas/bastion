@@ -376,6 +376,7 @@ func runScan(ctx context.Context, out io.Writer, opts *scanOptions, deps scanDep
 		CacheDir: deps.paths.TrivyCacheDir(),
 		HMACKey:  key,
 		SkipDirs: opts.skipDirs,
+		DataDir:  deps.paths.DataDir,
 	}
 
 	var (
