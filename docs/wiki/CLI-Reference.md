@@ -9,6 +9,8 @@ bastion scan    --path DIR | --repo owner/name[@ref]
 bastion report  [--format md|html|json] [--asset ID]
 bastion doctor  [--json]
 bastion guard inventory [--format json|table] [--extensions-root DIR]
+bastion guard npm [--strict] [--allow-stale DUR] [--offline] [--no-guard]
+                  [--check] [--format table|json] <npm args…>
 bastion version
 ```
 
@@ -155,8 +157,71 @@ the JSON): an entry that did not match is then reported as `stale` instead of
 `clean`, while a match still counts however old the index is. The inventory makes
 **no network call** and never builds the index; turn the local malware index on in
 the UI to match entries. Exit code `0` is a completed report, `1` an error; code `3`
-is reserved for a blocked install in a later `bastion guard <package manager>`
-release.
+is a guard block, described under `bastion guard npm`.
+
+## `bastion guard npm`
+
+Runs npm behind the install-time guard:
+
+```sh
+bastion guard npm install left-pad@1.0.0
+bastion guard npm ci
+bastion guard npm --strict --check install lodash
+```
+
+The guard's own flags must come **before** the npm command. Everything from the
+npm command onward is forwarded unchanged — including npm's own `--offline`, so
+the shim never strips an option npm understands.
+
+Before npm runs, the guard:
+
+1. **Runs a read-only static pass** over the project's `package.json` and
+   `.npmrc`. It reports install hooks (`preinstall`, `install`, `postinstall`),
+   a `.npmrc` that points at another registry or sets `ignore-scripts=false`, and
+   dependencies that are git or tarball references. These are warnings only:
+   they never block by themselves.
+2. **Resolves what would install.** `install`/`i`/`add` use the package
+   arguments; a bare install and `ci` use `package.json`
+   (`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`)
+   with exact versions from `package-lock.json`. An argument that is not a
+   registry package (a git URL, a tarball, a local path) is reported as
+   `not matched`, never guessed.
+3. **Matches** those packages and the resolved extension/MCP inventory against
+   the local malware index. This adds no network call: with the index on, the
+   guard may start the same daily-budgeted background refresh the rest of
+   bastion uses; `--offline` suppresses even that.
+4. **Prints a verdict** and then either exits `3` or replaces itself with npm
+   (`exec`), so stdout, stdin and the exit status are npm's.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--strict` | off | Fail closed when the index is missing or older than `--allow-stale` |
+| `--allow-stale DUR` | `168h` | How old the index may be before a miss counts as stale |
+| `--offline` | off | Never trigger the background index refresh (also forwarded to npm) |
+| `--no-guard` | off | Run npm unguarded (escape hatch) |
+| `--check` | off | Print the verdict and exit without running npm |
+| `--format` | `table` | `table` or `json` report format (with `--check`) |
+
+The fail policy:
+
+- A **known malware match always blocks**, even on a stale index, and exits `3`
+  without running npm.
+- A **miss on a fresh, available index** proceeds.
+- A **missing or stale index** warns and proceeds interactively. With
+  `--strict`, or when `CI` is set, it fails closed instead.
+- `--no-guard` proceeds without checking.
+- With nothing to check (for example `bastion guard npm run build` on a machine
+  with no installed inventory), the guard proceeds and still reports static
+  signals.
+
+`--check` writes the verdict to stdout instead of stderr and does not exec; a
+blocked verdict still exits `3`. Exit code `0` is a pass or a dry run, `1` an
+error (including npm not being found on `PATH`), and `3` a guard block.
+
+The guard is best-effort: it only sees installs that go through it. Direct
+`npm install`, installs triggered by an editor, and `npx` spawned by a build
+script bypass it. The same protection in CI is the GitHub Action milestone, which
+builds on this command.
 
 ## `bastion version`
 

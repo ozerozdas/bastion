@@ -374,7 +374,7 @@ func invalidNPMName(name string) string {
 	} else if strings.Contains(name, "/") {
 		return "a name that is not a registry package"
 	}
-	if strings.ContainsAny(name, " \t\r\n") {
+	if strings.ContainsAny(name, " \t\r\n:#?") {
 		return "a name that is not a registry package"
 	}
 	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "-") {
