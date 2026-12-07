@@ -173,6 +173,23 @@ The guard's own flags must come **before** the npm command. Everything from the
 npm command onward is forwarded unchanged — including npm's own `--offline`, so
 the shim never strips an option npm understands.
 
+bastion's global flags — `--data-dir`, `--cache-dir`, `--log-format` and
+`--log-level` — work both before `guard npm` and immediately after `npm`:
+
+```sh
+bastion --data-dir ./state guard npm install left-pad@1.0.0
+bastion guard npm --data-dir ./state install left-pad@1.0.0
+```
+
+The shim applies them to bastion itself and never forwards them to npm. An
+option after the npm command always belongs to npm.
+
+npm's `--prefix DIR` / `-C DIR` is honoured wherever npm accepts it: the static
+pass, `package.json` and `package-lock.json` are read from that project instead
+of the working directory. npm 11's `--allow-scripts` package names are checked
+like any other requested package, including in a global install
+(`npm install -g --allow-scripts esbuild`).
+
 Before npm runs, the guard:
 
 1. **Runs a read-only static pass** over the project's `package.json` and
@@ -184,7 +201,10 @@ Before npm runs, the guard:
    use the package arguments; without arguments, and for `ci`, every package in
    `package-lock.json` (transitive dependencies included) plus any
    `package.json` dependency the lockfile does not pin. A package named without
-   an exact version is matched against every advisory for that name. An
+   an exact version is matched against every advisory for that name, and the
+   report then says what the advisory covers
+   (`— malicious versions: 3.3.6, >= 3.3.0 < 3.3.7; pin a version to check it`,
+   or `— all versions`) so an unpinned request is not just a bare id. An
    argument that is not a registry package (a git URL, a tarball, a local path),
    an npm option the guard does not recognize, and `npm exec`/`npm x` make the
    resolution **incomplete**: reported as `not matched`, never guessed.
@@ -203,6 +223,10 @@ Before npm runs, the guard:
 | `--no-guard` | off | Run npm unguarded (escape hatch) |
 | `--check` | off | Print the verdict and exit without running npm |
 | `--format` | `table` | `table` or `json` report format (with `--check`) |
+
+In the JSON report an unpinned match carries the same coverage as
+`affected_versions` (exact versions followed by readable ranges) and
+`all_versions`.
 
 The fail policy:
 
