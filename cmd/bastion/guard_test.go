@@ -645,3 +645,100 @@ func TestGuardNPMKeepsTrailingGlobalFlag(t *testing.T) {
 		t.Fatalf("npm args = %v, want %v", execer.calls[0].args, want)
 	}
 }
+
+// TestGuardRunsEachPackageManager runs the real command tree once per supported
+// manager. Each one must receive its own name and its original arguments, with
+// bastion's global flags applied rather than forwarded.
+func TestGuardRunsEachPackageManager(t *testing.T) {
+	dataDir := t.TempDir()
+	service := malwaredb.New(malwaredb.Config{DataDir: dataDir, CacheDir: filepath.Join(dataDir, "cache")})
+	if err := service.SetEnabled(true); err != nil {
+		t.Fatalf("SetEnabled: %v", err)
+	}
+
+	tests := []struct {
+		pm   string
+		args []string
+	}{
+		{pm: "npm", args: []string{"install", "left-pad@1.0.0"}},
+		{pm: "pnpm", args: []string{"add", "left-pad@1.0.0"}},
+		{pm: "yarn", args: []string{"add", "left-pad@1.0.0"}},
+		{pm: "bun", args: []string{"add", "left-pad@1.0.0"}},
+		{pm: "npx", args: []string{"left-pad@1.0.0"}},
+		{pm: "bunx", args: []string{"left-pad@1.0.0"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.pm, func(t *testing.T) {
+			execer := &fakeGuardExecer{}
+			opts := &rootOptions{guardPMDeps: func(o *rootOptions, pm string, _ guardShimOptions) (guardNPMDeps, error) {
+				if pm != tc.pm {
+					t.Errorf("deps requested for %q, want %q", pm, tc.pm)
+				}
+				// The index setting lives in --data-dir: reading it here
+				// proves the flag reached the process configuration, not the
+				// package manager.
+				if !newMalwareIndexService(o.paths).Enabled() {
+					t.Errorf("malware index setting was not read from %s", o.paths.DataDir)
+				}
+				deps := guardNPMFixtureDeps(t)
+				deps.execer = execer
+				return deps, nil
+			}}
+
+			argv := append([]string{"guard", tc.pm, "--data-dir", dataDir}, tc.args...)
+			cmd := newRootCmdWithOptions(opts)
+			cmd.SetArgs(argv)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if len(execer.calls) != 1 {
+				t.Fatalf("exec calls = %+v, want one", execer.calls)
+			}
+			if got := execer.calls[0].name; got != tc.pm {
+				t.Fatalf("exec name = %q, want %q", got, tc.pm)
+			}
+			if got := execer.calls[0].args; strings.Join(got, "\x00") != strings.Join(tc.args, "\x00") {
+				t.Fatalf("%s args = %v, want %v without bastion's flags", tc.pm, got, tc.args)
+			}
+		})
+	}
+}
+
+// TestGuardStrictBlocksIncompleteViaCLI drives an incomplete resolution through
+// the real command tree: pnpm dlx with an option the resolver does not know may
+// fetch and run anything, so --strict must block it and never run pnpm.
+func TestGuardStrictBlocksIncompleteViaCLI(t *testing.T) {
+	execer := &fakeGuardExecer{}
+	opts := &rootOptions{guardPMDeps: func(o *rootOptions, pm string, _ guardShimOptions) (guardNPMDeps, error) {
+		if pm != "pnpm" {
+			t.Errorf("deps requested for %q, want pnpm", pm)
+		}
+		deps := guardNPMFixtureDeps(t)
+		deps.execer = execer
+		return deps, nil
+	}}
+
+	cmd := newRootCmdWithOptions(opts)
+	cmd.SetArgs([]string{"guard", "pnpm", "--strict", "dlx", "--mystery", "left-pad"})
+	var stderr bytes.Buffer
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&stderr)
+
+	err := cmd.Execute()
+	if !errors.Is(err, errGuardBlock) {
+		t.Fatalf("Execute error = %v, want errGuardBlock", err)
+	}
+	if got := exitCode(err); got != 3 {
+		t.Fatalf("exitCode = %d, want 3", got)
+	}
+	if len(execer.calls) != 0 {
+		t.Fatalf("exec calls = %+v, want none for a blocked invocation", execer.calls)
+	}
+	if !strings.Contains(stderr.String(), "blocked") {
+		t.Fatalf("stderr = %q, want the block verdict", stderr.String())
+	}
+}
