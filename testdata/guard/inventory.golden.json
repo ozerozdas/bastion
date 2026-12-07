@@ -1,0 +1,116 @@
+{
+  "extension_roots": [
+    {
+      "editor": "vscode",
+      "path": "../../testdata/guard/home/.vscode/extensions"
+    },
+    {
+      "editor": "cursor",
+      "path": "../../testdata/guard/home/.cursor/extensions"
+    }
+  ],
+  "index_enabled": true,
+  "index_built_at": "2026-12-01T10:00:00Z",
+  "index_stale": false,
+  "index_age": "24h0m0s",
+  "entries": [
+    {
+      "kind": "extension",
+      "editor": "vscode",
+      "source": "../../testdata/guard/home/.vscode/extensions",
+      "name": "clean.ext",
+      "version": "1.2.3",
+      "ecosystem": "VSCode",
+      "enabled": true,
+      "checked": true
+    },
+    {
+      "kind": "extension",
+      "editor": "vscode",
+      "source": "../../testdata/guard/home/.vscode/extensions",
+      "name": "disabled.ext",
+      "version": "1.0.0",
+      "ecosystem": "VSCode",
+      "enabled": false,
+      "checked": true
+    },
+    {
+      "kind": "extension",
+      "editor": "vscode",
+      "source": "../../testdata/guard/home/.vscode/extensions",
+      "name": "evil.publisher",
+      "version": "2.0.0",
+      "ecosystem": "VSCode",
+      "enabled": true,
+      "checked": true,
+      "matches": [
+        {
+          "id": "MAL-2026-0003",
+          "summary": "Malicious VS Code extension"
+        }
+      ]
+    },
+    {
+      "kind": "extension",
+      "editor": "cursor",
+      "source": "../../testdata/guard/home/.cursor/extensions",
+      "name": "cursor.tool",
+      "version": "0.5.0",
+      "ecosystem": "VSCode",
+      "enabled": true,
+      "checked": true
+    },
+    {
+      "kind": "mcp",
+      "source": "../../testdata/guard/home/claude_desktop_config.json",
+      "name": "@modelcontextprotocol/server-filesystem",
+      "ecosystem": "npm",
+      "checked": true
+    },
+    {
+      "kind": "mcp",
+      "source": "../../testdata/guard/home/claude_desktop_config.json",
+      "name": "local-tool",
+      "unresolved": "unsupported command: mytool",
+      "checked": false
+    },
+    {
+      "kind": "mcp",
+      "source": "../../testdata/guard/home/.mcp.json",
+      "name": "mcp-pipx",
+      "version": "2.0.0",
+      "ecosystem": "PyPI",
+      "checked": true
+    },
+    {
+      "kind": "mcp",
+      "source": "../../testdata/guard/home/.mcp.json",
+      "name": "mcp-server-git",
+      "version": "1.0.0",
+      "ecosystem": "PyPI",
+      "checked": true
+    },
+    {
+      "kind": "mcp",
+      "source": "../../testdata/guard/home/.cursor/mcp.json",
+      "name": "scratch-mcp",
+      "version": "0.1.0",
+      "ecosystem": "npm",
+      "checked": true
+    },
+    {
+      "kind": "mcp",
+      "source": "../../testdata/guard/home/.codeium/windsurf/mcp_config.json",
+      "name": "evil-mcp",
+      "version": "1.0.0",
+      "ecosystem": "npm",
+      "checked": true,
+      "matches": [
+        {
+          "id": "MAL-2026-0401",
+          "summary": "Malicious MCP server package"
+        }
+      ]
+    }
+  ]
+}

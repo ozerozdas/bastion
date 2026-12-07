@@ -8,6 +8,7 @@ bastion scan    --path DIR | --repo owner/name[@ref]
                 [--skip-dirs DIR]...  [--no-store]
 bastion report  [--format md|html|json] [--asset ID]
 bastion doctor  [--json]
+bastion guard inventory [--format json|table] [--extensions-root DIR]
 bastion version
 ```
 
@@ -112,6 +113,50 @@ bastion report --format json > report.json
 
 Prints paths, versions, keyring availability and database health. Use `--json` for
 scripting. First thing to run when something is wrong — see [Troubleshooting](Troubleshooting.md).
+
+## `bastion guard inventory`
+
+Lists what is installed on this machine and matches each entry against the local
+malware index:
+
+- **Editor extensions** — the extensions under every installed editor's
+  `extensions` directory: VS Code (`~/.vscode/extensions`), Cursor
+  (`~/.cursor/extensions`), Windsurf (`~/.windsurf/extensions`) and VSCodium
+  (`~/.vscode-oss/extensions`). A missing directory is skipped silently, so an
+  editor that is not installed adds nothing to the report. Each row names the
+  editor it came from. Extensions are listed enabled and disabled alike: each
+  extension's `package.json` supplies its publisher, name and version, while the
+  `extensions.json` entry says whether it is enabled.
+- **MCP servers** — the `mcpServers` entries in Claude Desktop's
+  `claude_desktop_config.json`, the project's `./.mcp.json`, `~/.cursor/mcp.json`
+  and `~/.codeium/windsurf/mcp_config.json`. Only `command` and `args` are read;
+  `env` values (tokens and keys) are never read, printed or matched.
+
+A server resolves to a package only when the mapping is exact: `npx`/`bunx` to
+npm, `uvx` and `pipx run` to PyPI, with a pinned version when the argument pins
+one. Anything else is reported as `unresolved` instead of guessed. The command
+never executes an extension or an MCP server.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--format` | `table` | `table` or `json` |
+| `--extensions-root DIR` | every editor root above | Read one custom extensions directory instead, labelled `custom` |
+
+The table has an `EDITOR` column, and each JSON entry carries an `editor` field
+(empty for MCP rows, which are not tied to an editor root). Both formats list the
+extension roots that were actually scanned (`extension_roots` in the JSON); a
+root that does not exist is not listed.
+
+The report says `clean` for a package the cached index checked and names the
+`MAL-…` advisories it matched; `unchecked` means the index is off or has no cache,
+so "clean" and "could not check" stay distinguishable. The index is **stale** once
+the cached snapshot is more than seven days old (`index_stale` and `index_age` in
+the JSON): an entry that did not match is then reported as `stale` instead of
+`clean`, while a match still counts however old the index is. The inventory makes
+**no network call** and never builds the index; turn the local malware index on in
+the UI to match entries. Exit code `0` is a completed report, `1` an error; code `3`
+is reserved for a blocked install in a later `bastion guard <package manager>`
+release.
 
 ## `bastion version`
 

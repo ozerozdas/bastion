@@ -51,14 +51,20 @@ and `version`:
 | Editor | Path |
 |---|---|
 | VS Code | macOS `~/.vscode/extensions` · Linux `~/.vscode/extensions` · Windows `%USERPROFILE%\.vscode\extensions` |
-| Cursor / Windsurf / VSCodium (Code forks) | `<same base>/extensions` (`~/.cursor`, `~/.windsurf`, `~/.vscode-oss`, …) — one configurable root, defaulting to VS Code |
+| Cursor | `~/.cursor/extensions` |
+| Windsurf | `~/.windsurf/extensions` |
+| VSCodium | `~/.vscode-oss/extensions` |
 
 Scope is **VS Code and its forks only** (Cursor, Windsurf, VSCodium); JetBrains and
 other editors have no feed data, so they are out of scope — a data gap, not an
 inventory gap.
 
-Extensions match the `vscode` (Marketplace) and `vscode:open-vsx.org` ecosystems the
-dataset already carries. The publisher/name/version from `package.json` maps directly
+All four roots are read by default; a missing one is skipped silently, and
+`--extensions-root` replaces the set with one custom root. Each entry carries its
+editor.
+
+Extensions match the `VSCode` (Marketplace) and `VSCode:https://open-vsx.org` ecosystems
+the dataset already carries. The publisher/name/version from `package.json` maps directly
 onto those records.
 
 **MCP servers** — read the `mcpServers` map from the clients' config files:
