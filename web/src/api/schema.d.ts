@@ -2633,6 +2633,11 @@ export interface components {
              *     `CWE-<n>` strings. `[]` when the scanner reported none.
              */
             cwe: string[];
+            /**
+             * @description Name of the user rule pack that produced a SAST finding (#205).
+             *     Absent for bundled rules and for every non-SAST finding.
+             */
+            rule_pack?: string;
             status: components["schemas"]["FindingStatus"];
             state?: components["schemas"]["FindingState"];
             /** @description The reason recorded with the decision in `state`. */

@@ -342,6 +342,7 @@ func newFindingParams(scanID, assetID, firstSeen int64, f findings.Finding, crea
 		Scanner:         f.Scanner,
 		Scanners:        scanners,
 		CWE:             cwe,
+		RulePack:        nullString(f.RulePack),
 		FirstSeenScanID: sql.NullInt64{Int64: firstSeen, Valid: true},
 		CreatedAt:       createdAt,
 	}
