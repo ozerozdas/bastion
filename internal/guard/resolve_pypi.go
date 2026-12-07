@@ -786,6 +786,13 @@ func (st *pythonState) parseRequirementLine(line, baseDir string, install bool) 
 	if i := strings.IndexByte(line, ';'); i >= 0 {
 		line = line[:i]
 	}
+	// PEP 508 direct reference: `name @ url` installs from the URL, not from
+	// the index. The spaces around the @ are what identify it, so this is
+	// checked before the whitespace is collapsed.
+	if hasDirectReference(strings.Fields(line)) {
+		st.addReason("a direct reference that is not a registry package")
+		return
+	}
 	line = strings.Join(strings.Fields(line), "")
 	if line == "" {
 		return
@@ -793,6 +800,17 @@ func (st *pythonState) parseRequirementLine(line, baseDir string, install bool) 
 	// A requirement directory resolves against the working directory, as pip
 	// does, while a nested -r/-c path resolved against the file above.
 	st.addInstallArgument(line, st.workDir)
+}
+
+// hasDirectReference reports whether requirement line fields name a PEP 508
+// direct reference (`name @ url`), where the @ is its own field.
+func hasDirectReference(fields []string) bool {
+	for i := 1; i+1 < len(fields); i++ {
+		if fields[i] == "@" {
+			return true
+		}
+	}
+	return false
 }
 
 // stripRequirementComment cuts a pip comment from a line.
@@ -960,13 +978,19 @@ func ResolveUV(dir string, args []string) Resolution {
 		return resolvePipCommand("uv pip", dir, rest, newPythonState(dir), true)
 	case "add":
 		return resolveUVAdd(dir, rest)
-	case "sync", "lock":
+	case "sync":
 		return resolveUVProject(dir, command, rest)
+	case "lock":
+		// uv lock only writes the lockfile; it installs nothing, so it does
+		// not need an existing uv.lock to read.
+		return resolveUVLockCommand(dir, rest)
 	case "run":
 		return resolveUVRun(dir, rest)
+	case "venv":
+		return resolveUVVenv(dir, rest)
 	case "tool":
 		return resolveUVTool(dir, rest)
-	case "remove", "venv", "init", "python", "cache", "self",
+	case "remove", "init", "python", "cache", "self",
 		"help", "version", "export", "tree", "generate-shell-completion",
 		"publish":
 		// These install no Python package from the index. `uv build` and
@@ -996,12 +1020,76 @@ func resolveUVAdd(dir string, args []string) Resolution {
 	return st.resolution("add", source)
 }
 
-// resolveUVProject reads uv.lock for a project-wide install (uv sync, uv lock).
+// resolveUVProject reads uv.lock for a project-wide install (uv sync).
 func resolveUVProject(dir, command string, args []string) Resolution {
 	st := newPythonState(dir)
 	st.walkFlagsOnly("uv "+command, args)
 	st.readUVLock(dir)
 	return st.resolution(command, "uv.lock")
+}
+
+// resolveUVLockCommand reads `uv lock`. It resolves the project into a
+// lockfile but installs nothing, so no existing uv.lock is required: the
+// command has nothing to check.
+func resolveUVLockCommand(dir string, args []string) Resolution {
+	st := newPythonState(dir)
+	st.walkFlagsOnly("uv lock", args)
+	return st.resolution("lock", "uv.lock")
+}
+
+// resolveUVVenv reads `uv venv`. An unseeded venv installs nothing; --seed
+// installs pip, setuptools and wheel from the index, so those are checked
+// unpinned, and an alternate index is reported as a warning.
+func resolveUVVenv(dir string, args []string) Resolution {
+	seeded := false
+	indexConfigured := false
+	unknownOption := ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			// The optional venv path.
+			continue
+		}
+		name, _, inline := strings.Cut(arg, "=")
+		switch {
+		case name == "--seed":
+			seeded = true
+		case isOneOf(name, pipIndexFlags):
+			indexConfigured = true
+			if !inline {
+				i++
+			}
+		case isOneOf(name, pipValueFlags):
+			if !inline {
+				i++
+			}
+		case isOneOf(name, pipBoolFlags):
+			// Boolean: no value follows.
+		default:
+			unknownOption = "a uv venv option the resolver does not recognize"
+		}
+		if unknownOption != "" {
+			break
+		}
+	}
+	if !seeded {
+		// Without --seed the venv is created empty.
+		return Resolution{}
+	}
+	st := newPythonState(dir)
+	for _, name := range []string{"pip", "setuptools", "wheel"} {
+		st.addSpec(PkgSpec{Ecosystem: EcosystemPyPI, Name: name})
+	}
+	if indexConfigured {
+		st.addIndexSignal()
+	}
+	if unknownOption != "" {
+		st.addReason(unknownOption)
+	}
+	return st.resolution("venv", "arguments")
 }
 
 // walkFlagsOnly reads a command that takes options but no package arguments.
@@ -1040,20 +1128,29 @@ func (st *pythonState) walkFlagsOnly(label string, args []string) {
 	}
 }
 
-// resolveUVRun checks the packages `uv run --with` would install into the run
-// environment. A plain `uv run` executes a script or command, which the guard
-// does not try to see into, so it proceeds.
+// resolveUVRun checks the packages `uv run` would install. uv locks and syncs
+// the project it finds before it runs, so a pyproject.toml in the directory or
+// an ancestor contributes the full set uv.lock pins, unless --no-sync or
+// --no-project keeps that environment out of the run. The packages --with adds
+// and the dependencies a PEP 723 script declares are checked too.
 func resolveUVRun(dir string, args []string) Resolution {
 	st := newPythonState(dir)
 	st.atVersion = true
 	collected := false
+	projectInstall := true
+	script := ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
+			// Everything after -- is the command to run.
+			if i+1 < len(args) {
+				script = args[i+1]
+			}
 			break
 		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			// The script or command: the rest belongs to it.
+			script = arg
 			break
 		}
 		name, value, inline := strings.Cut(arg, "=")
@@ -1092,6 +1189,9 @@ func resolveUVRun(dir string, args []string) Resolution {
 			}
 			collected = true
 			st.addLocalProject(path, dir)
+		case name == "--no-sync", name == "--no-project":
+			// Neither syncs the project, so its lockfile installs nothing.
+			projectInstall = false
 		case isOneOf(name, pipIndexFlags):
 			st.addIndexSignal()
 			if !inline {
@@ -1108,10 +1208,107 @@ func resolveUVRun(dir string, args []string) Resolution {
 			return st.resolution("run", "arguments")
 		}
 	}
-	if !collected && len(st.unresolved) == 0 {
+	if st.readPEP723Script(script, dir) {
+		collected = true
+	}
+	if projectInstall {
+		if root, ok := findPythonProject(dir); ok {
+			st.readUVLock(root)
+		}
+	}
+	if !collected && len(st.unresolved) == 0 && len(st.specs) == 0 {
 		return Resolution{}
 	}
-	return st.resolution("run", "arguments")
+	source := "uv.lock"
+	if collected {
+		source = "arguments"
+	}
+	return st.resolution("run", source)
+}
+
+// findPythonProject returns the nearest directory at or above dir that holds a
+// pyproject.toml. uv discovers the project the same way when it syncs before a
+// run.
+func findPythonProject(dir string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	dir = filepath.Clean(dir)
+	for {
+		info, err := os.Stat(filepath.Join(dir, "pyproject.toml"))
+		if err == nil && info.Mode().IsRegular() {
+			return dir, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
+// readPEP723Script adds the dependencies a PEP 723 inline script metadata block
+// declares, and reports whether the script has such a block. A script with no
+// block, or one that is not a readable .py file, contributes nothing.
+func (st *pythonState) readPEP723Script(script, baseDir string) bool {
+	if script == "" || !strings.EqualFold(filepath.Ext(script), ".py") {
+		return false
+	}
+	path := script
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(baseDir, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, ok := readCapped(path, maxRequirementsBytes)
+	if !ok {
+		st.addReason("a script whose PEP 723 metadata could not be read")
+		return true
+	}
+	body, found := pep723Metadata(string(data))
+	if !found {
+		return false
+	}
+	var meta struct {
+		Dependencies []string `toml:"dependencies"`
+	}
+	if _, err := toml.Decode(body, &meta); err != nil {
+		st.addReason("a script whose PEP 723 metadata could not be parsed")
+		return true
+	}
+	for _, dep := range meta.Dependencies {
+		st.addRequirement(dep)
+	}
+	return true
+}
+
+// pep723Metadata returns the TOML body of a PEP 723 `# /// script` block with
+// the leading comment marker removed from each line.
+func pep723Metadata(content string) (string, bool) {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(strings.TrimSuffix(line, "\r")) != "# /// script" {
+			continue
+		}
+		var body strings.Builder
+		for _, inner := range lines[i+1:] {
+			inner = strings.TrimSpace(strings.TrimSuffix(inner, "\r"))
+			if inner == "# ///" {
+				return body.String(), true
+			}
+			if !strings.HasPrefix(inner, "#") {
+				// A line that is not a comment ends the block early: the
+				// metadata is malformed, not something to guess at.
+				return "", false
+			}
+			body.WriteString(strings.TrimSpace(strings.TrimPrefix(inner, "#")))
+			body.WriteByte('\n')
+		}
+		return "", false
+	}
+	return "", false
 }
 
 // resolveUVTool resolves `uv tool`'s subcommands: install and upgrade check the

@@ -235,6 +235,16 @@ func TestResolveUV(t *testing.T) {
 	empty := t.TempDir()
 	stub := t.TempDir()
 	writeFile(t, stub, "uv.lock", "version = 1\n")
+	plain := t.TempDir()
+	script := t.TempDir()
+	writeFile(t, script, "pep723.py", "# /// script\n"+
+		"# requires-python = \">=3.11\"\n"+
+		"# dependencies = [\n"+
+		"#     \"evil-pkg==1.0.0\",\n"+
+		"#     \"loose-pkg\",\n"+
+		"# ]\n"+
+		"# ///\n"+
+		"print(\"hello\")\n")
 
 	tests := []struct {
 		name           string
@@ -245,6 +255,7 @@ func TestResolveUV(t *testing.T) {
 		wantSource     string
 		wantUnres      []string
 		wantIncomplete bool
+		wantSignals    int
 	}{
 		{
 			name:        "sync reads the lockfile",
@@ -255,12 +266,10 @@ func TestResolveUV(t *testing.T) {
 			wantSource:  "uv.lock",
 		},
 		{
-			name:        "lock reads the lockfile",
+			name:        "lock installs nothing and needs no lockfile",
 			dir:         lockDir,
 			args:        []string{"lock"},
-			want:        lockSpecs,
 			wantCommand: "lock",
-			wantSource:  "uv.lock",
 		},
 		{
 			name:        "add checks named and locked packages",
@@ -319,6 +328,7 @@ func TestResolveUV(t *testing.T) {
 			want:        pyPISpecs("deep-pkg", "8.8.8", "evil-pkg", "1.0.0", "extra-pkg", "3.2.1", "loose-pkg", "", "marked-pkg", "4.5.6", "nested-pkg", "7.7.7", "requests", "2.31.0"),
 			wantCommand: "sync",
 			wantSource:  "arguments",
+			wantSignals: 1,
 		},
 		{
 			name:           "sync takes no package arguments",
@@ -339,15 +349,41 @@ func TestResolveUV(t *testing.T) {
 			wantIncomplete: true,
 		},
 		{
-			name: "run executes a script",
+			name:        "run syncs the project and reads the lockfile",
+			dir:         lockDir,
+			args:        []string{"run", "script.py"},
+			want:        lockSpecs,
+			wantCommand: "run",
+			wantSource:  "uv.lock",
+		},
+		{
+			name: "run --no-sync installs nothing from the project",
 			dir:  lockDir,
+			args: []string{"run", "--no-sync", "script.py"},
+		},
+		{
+			name: "run --no-project ignores the project",
+			dir:  lockDir,
+			args: []string{"run", "--no-project", "script.py"},
+		},
+		{
+			name: "run in a plain script directory proceeds",
+			dir:  plain,
 			args: []string{"run", "script.py"},
 		},
 		{
 			name:        "run with a package checks it",
 			dir:         lockDir,
 			args:        []string{"run", "--with", "evil==1.0.0", "script.py"},
-			want:        pyPISpecs("evil", "1.0.0"),
+			want:        pyPISpecs("certifi", "2024.2.2", "evil", "1.0.0", "evil-dep", "6.6.6", "requests", "2.32.3"),
+			wantCommand: "run",
+			wantSource:  "arguments",
+		},
+		{
+			name:        "run checks a PEP 723 script's dependencies",
+			dir:         script,
+			args:        []string{"run", "pep723.py"},
+			want:        pyPISpecs("evil-pkg", "1.0.0", "loose-pkg", ""),
 			wantCommand: "run",
 			wantSource:  "arguments",
 		},
@@ -358,6 +394,7 @@ func TestResolveUV(t *testing.T) {
 			want:        pyPISpecs("deep-pkg", "8.8.8", "evil-pkg", "1.0.0", "extra-pkg", "3.2.1", "loose-pkg", "", "marked-pkg", "4.5.6", "nested-pkg", "7.7.7", "requests", "2.31.0"),
 			wantCommand: "run",
 			wantSource:  "arguments",
+			wantSignals: 1,
 		},
 		{
 			name:        "tool install checks its package",
@@ -413,6 +450,33 @@ func TestResolveUV(t *testing.T) {
 			args: []string{"venv"},
 		},
 		{
+			name:        "venv --seed checks the build tools",
+			dir:         empty,
+			args:        []string{"venv", "--seed"},
+			want:        pyPISpecs("pip", "", "setuptools", "", "wheel", ""),
+			wantCommand: "venv",
+			wantSource:  "arguments",
+		},
+		{
+			name:        "venv --seed reports an alternate index",
+			dir:         empty,
+			args:        []string{"venv", "--seed", "--index-url", "https://example.invalid/simple"},
+			want:        pyPISpecs("pip", "", "setuptools", "", "wheel", ""),
+			wantCommand: "venv",
+			wantSource:  "arguments",
+			wantSignals: 1,
+		},
+		{
+			name:           "venv --seed with an unknown option is incomplete",
+			dir:            empty,
+			args:           []string{"venv", "--seed", "--mystery"},
+			want:           pyPISpecs("pip", "", "setuptools", "", "wheel", ""),
+			wantCommand:    "venv",
+			wantSource:     "arguments",
+			wantUnres:      []string{"a uv venv option the resolver does not recognize"},
+			wantIncomplete: true,
+		},
+		{
 			name:           "build is not checked",
 			dir:            empty,
 			args:           []string{"build"},
@@ -460,6 +524,9 @@ func TestResolveUV(t *testing.T) {
 			}
 			if got.Incomplete != tc.wantIncomplete {
 				t.Fatalf("incomplete = %v, want %v (%+v)", got.Incomplete, tc.wantIncomplete, got)
+			}
+			if len(got.Signals) != tc.wantSignals {
+				t.Fatalf("signals = %+v, want %d", got.Signals, tc.wantSignals)
 			}
 		})
 	}
@@ -608,6 +675,7 @@ func TestRunPythonManagers(t *testing.T) {
 	}{
 		{"pip", t.TempDir(), []string{"install", "evil-pkg==1.0.0"}, "PyPI|evil-pkg|1.0.0"},
 		{"uv", "../../testdata/guard/uv/lock", []string{"sync"}, "PyPI|evil-dep|6.6.6"},
+		{"uv", "../../testdata/guard/uv/lock", []string{"run", "script.py"}, "PyPI|evil-dep|6.6.6"},
 		{"pipx", t.TempDir(), []string{"install", "evil-pkg==1.0.0"}, "PyPI|evil-pkg|1.0.0"},
 		{"uvx", t.TempDir(), []string{"evil-pkg@1.0.0"}, "PyPI|evil-pkg|1.0.0"},
 	}
@@ -755,6 +823,137 @@ func TestRunPythonAlternateIndexSignal(t *testing.T) {
 	}
 	if len(result.Specs) != 1 || result.Specs[0].Name != "clean-pkg" {
 		t.Fatalf("specs = %+v, want clean-pkg", result.Specs)
+	}
+}
+
+// TestRunPythonStrictCleanInvocations proves --strict does not block an
+// invocation whose resolution is complete: a requirements file with only exact
+// pins, and a read-only uv pip subcommand.
+func TestRunPythonStrictCleanInvocations(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	writeFile(t, dir, "requirements.txt", "requests==2.31.0\nurllib3==2.2.1\n")
+
+	tests := []struct {
+		name string
+		pm   string
+		args []string
+	}{
+		{"pip requirements with exact pins", "pip", []string{"install", "-r", "requirements.txt"}},
+		{"uv pip list", "uv", []string{"pip", "list"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			execer := &fakeExecer{}
+			var out bytes.Buffer
+			result, err := Run(context.Background(),
+				Deps{Matcher: &fakeMatcher{checked: true, hits: map[string][]malwaredb.Match{}}, Index: recentIndex(now), Execer: execer},
+				Request{PM: tc.pm, Args: tc.args, Dir: dir, Options: Options{Now: now, Strict: true}},
+				&out, FormatTable)
+			if err != nil {
+				t.Fatalf("Run: %v (verdict %+v)", err, result.Verdict)
+			}
+			if result.Verdict.Blocked {
+				t.Fatalf("verdict = %+v, want a pass", result.Verdict)
+			}
+			if len(execer.calls) != 1 {
+				t.Fatalf("execer calls = %+v, want one", execer.calls)
+			}
+		})
+	}
+}
+
+// TestRunUVStrictEdges covers the uv invocations that install nothing or
+// install from a project, under the fail-closed policy.
+func TestRunUVStrictEdges(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	const lockDir = "../../testdata/guard/uv/lock"
+	clean := func() *fakeMatcher {
+		return &fakeMatcher{checked: true, hits: map[string][]malwaredb.Match{}}
+	}
+
+	t.Run("run --no-sync proceeds", func(t *testing.T) {
+		execer := &fakeExecer{}
+		var out bytes.Buffer
+		if _, err := Run(context.Background(),
+			Deps{Matcher: clean(), Index: recentIndex(now), Execer: execer},
+			Request{PM: "uv", Args: []string{"run", "--no-sync", "script.py"}, Dir: lockDir, Options: Options{Now: now, Strict: true}},
+			&out, FormatTable); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(execer.calls) != 1 {
+			t.Fatalf("execer calls = %+v, want one", execer.calls)
+		}
+	})
+
+	t.Run("run in a plain directory proceeds", func(t *testing.T) {
+		execer := &fakeExecer{}
+		var out bytes.Buffer
+		if _, err := Run(context.Background(),
+			Deps{Matcher: clean(), Index: recentIndex(now), Execer: execer},
+			Request{PM: "uv", Args: []string{"run", "script.py"}, Dir: t.TempDir(), Options: Options{Now: now, Strict: true}},
+			&out, FormatTable); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(execer.calls) != 1 {
+			t.Fatalf("execer calls = %+v, want one", execer.calls)
+		}
+	})
+
+	t.Run("lock needs no lockfile", func(t *testing.T) {
+		execer := &fakeExecer{}
+		var out bytes.Buffer
+		result, err := Run(context.Background(),
+			Deps{Matcher: clean(), Index: recentIndex(now), Execer: execer},
+			Request{PM: "uv", Args: []string{"lock"}, Dir: t.TempDir(), Options: Options{Now: now, Strict: true}},
+			&out, FormatTable)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if result.Verdict.Blocked || !result.Verdict.Proceed {
+			t.Fatalf("verdict = %+v, want proceed", result.Verdict)
+		}
+		if len(execer.calls) != 1 {
+			t.Fatalf("execer calls = %+v, want one", execer.calls)
+		}
+	})
+
+	t.Run("venv --seed checks the build tools", func(t *testing.T) {
+		execer := &fakeExecer{}
+		var out bytes.Buffer
+		result, err := Run(context.Background(),
+			Deps{Matcher: clean(), Index: recentIndex(now), Execer: execer},
+			Request{PM: "uv", Args: []string{"venv", "--seed"}, Dir: t.TempDir(), Options: Options{Now: now, Strict: true}},
+			&out, FormatTable)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(result.Specs) != 3 {
+			t.Fatalf("specs = %+v, want pip, setuptools and wheel", result.Specs)
+		}
+		for _, spec := range result.Specs {
+			if spec.Ecosystem != EcosystemPyPI || spec.Version != "" {
+				t.Fatalf("spec = %+v, want an unpinned PyPI package", spec)
+			}
+		}
+	})
+}
+
+// TestResolvePipDirectReferenceInRequirements proves a `name @ url` line keeps
+// its own reason instead of being read as a malformed package name.
+func TestResolvePipDirectReferenceInRequirements(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "requirements.txt", "direct-pkg @ https://example.invalid/direct-pkg-1.0-py3-none-any.whl\n")
+
+	got := Resolve("pip", dir, []string{"install", "-r", "requirements.txt"})
+	if len(got.Specs) != 0 {
+		t.Fatalf("specs = %+v, want none", got.Specs)
+	}
+	if !got.Incomplete {
+		t.Fatal("a direct reference must make the resolution incomplete")
+	}
+	if !containsSubstring(got.Unresolved, "a direct reference that is not a registry package") {
+		t.Fatalf("unresolved = %v, want the direct-reference reason", got.Unresolved)
 	}
 }
 

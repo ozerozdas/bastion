@@ -363,17 +363,24 @@ signal; the requested packages are still checked. **`python -m pip` bypasses
 the shim** and is not guarded.
 
 **uv** follows the same rules for `uv pip install` (pip's grammar) and reads
-the project lockfile for the project-wide commands: `uv sync`, `uv lock`, and
-`uv add` (its named packages plus the full transitive set). `uv.lock` is read as
+the project lockfile for the project-wide commands: `uv sync` and `uv add` (its
+named packages plus the full transitive set). `uv lock` only writes the lockfile,
+installs nothing, and proceeds. `uv.lock` is read as
 TOML; every registry package it pins is checked at its exact version, the local
 project and workspace members are skipped (their registry dependencies appear in
 the lock separately), and a git or URL source adds an incomplete reason. A
 missing or unreadable `uv.lock`, or one with no package entry at all, makes the
 resolution incomplete. `uv tool install` checks the package it names (`--from`
 names it when the positional is only the executable), `uv tool run` is `uvx`,
-`uv tool upgrade` with no package names is incomplete, and `uv run` without
-`--with` executes a script and proceeds; `uv run --with <pkg>`,
+`uv tool upgrade` with no package names is incomplete. `uv run` inside a project
+(a `pyproject.toml` here or above) syncs the project first, so it is checked like
+`uv sync`, unless `--no-sync` or `--no-project` is given; outside a project a
+script run has nothing to check. A script's inline metadata (PEP 723
+`# /// script` block) adds its `dependencies`, and `uv run --with <pkg>`,
 `--with-requirements <file>` and `--with-editable <path>` check what they add.
+`uv venv` installs nothing, but `uv venv --seed` fetches pip, setuptools and
+wheel, which are checked (an alternate index on the command line adds a
+warning signal).
 
 **pipx** checks `install`, `upgrade`, `inject` and `reinstall`; a `--spec` value
 is the package, and `pipx inject` skips the venv name that comes first.

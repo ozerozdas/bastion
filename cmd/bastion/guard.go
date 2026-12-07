@@ -171,10 +171,12 @@ func guardPMHelp(pm string) string {
 	case "uv":
 		long += "The packages " + pm + " would install are matched against the local malware\n" +
 			"index. `uv pip install` follows pip's grammar; `uv add` checks its named\n" +
-			"packages plus the full transitive set uv.lock pins; `uv sync` and `uv lock`\n" +
-			"read uv.lock. A missing or unreadable lockfile, or one that pins nothing,\n" +
-			"is reported as incomplete. `uv run` without --with executes a script and\n" +
-			"proceeds; `uv run --with` checks that package.\n\n"
+			"packages plus the full transitive set uv.lock pins; `uv sync` reads uv.lock.\n" +
+			"A missing or unreadable lockfile, or one that pins nothing, is reported as\n" +
+			"incomplete. `uv run` in a project syncs it, so it is checked like `uv sync`\n" +
+			"(not with --no-sync or --no-project), plus --with packages and a script's\n" +
+			"inline (PEP 723) dependencies. `uv venv --seed` checks pip, setuptools and\n" +
+			"wheel. `uv lock` installs nothing and proceeds.\n\n"
 	case "pipx", "uvx":
 		long += "The package " + pm + " would install or run is matched against the local\n" +
 			"malware index. pipx install/upgrade/inject check the packages they name;\n" +
