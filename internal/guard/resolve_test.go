@@ -283,6 +283,11 @@ func TestResolveNPMFromProjectUsesManifestWithoutLockfile(t *testing.T) {
 	if !reflect.DeepEqual(got.Specs, want) {
 		t.Fatalf("specs = %+v, want %+v", got.Specs, want)
 	}
+	// Without a lockfile the transitive set is invisible: incomplete, like
+	// pnpm, yarn and bun.
+	if !got.Incomplete || len(got.Unresolved) != 1 {
+		t.Fatalf("resolution = %+v, want incomplete with one reason", got)
+	}
 }
 
 func TestResolveNPMFromProjectMultipleLockedVersions(t *testing.T) {
@@ -441,6 +446,8 @@ func TestResolveNPMGlobalInstallNeverUsesProject(t *testing.T) {
 func TestResolveNPMAmbiguousOptionBeforeCommandIsIncomplete(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "package.json", `{"dependencies":{"project-dep":"1.0.0"}}`)
+	// A lockfile, so the only incompleteness left is the ambiguous option.
+	writeFile(t, dir, "package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/project-dep":{"version":"1.0.0"}}}`)
 
 	got := ResolveNPM(dir, []string{"--mystery", "install"})
 	if !got.Incomplete || got.Command != "install" {

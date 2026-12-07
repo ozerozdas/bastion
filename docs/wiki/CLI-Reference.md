@@ -11,6 +11,9 @@ bastion doctor  [--json]
 bastion guard inventory [--format json|table] [--extensions-root DIR]
 bastion guard npm [--strict] [--allow-stale DUR] [--offline] [--no-guard]
                   [--check] [--format table|json] <npm args…>
+bastion guard pnpm|yarn|bun|npx|bunx
+                  [--strict] [--allow-stale DUR] [--offline] [--no-guard]
+                  [--check] [--format table|json] <args…>
 bastion version
 ```
 
@@ -200,7 +203,9 @@ Before npm runs, the guard:
 2. **Resolves what would install.** `install`/`i`/`add` and `update`/`up`/`upgrade`
    use the package arguments; without arguments, and for `ci`, every package in
    `package-lock.json` (transitive dependencies included) plus any
-   `package.json` dependency the lockfile does not pin. A package named without
+   `package.json` dependency the lockfile does not pin; with no usable
+   `package-lock.json` the transitive set is invisible, so the resolution is
+   incomplete (as for pnpm, yarn and bun). A package named without
    an exact version is matched against every advisory for that name, and the
    report then says what the advisory covers
    (`— malicious versions: 3.3.6, >= 3.3.0 < 3.3.7; pin a version to check it`,
@@ -250,6 +255,72 @@ The guard is best-effort: it only sees installs that go through it. Direct
 `npm install`, installs triggered by an editor, and `npx` spawned by a build
 script bypass it. The same protection in CI is the GitHub Action milestone, which
 builds on this command.
+
+## `bastion guard pnpm`, `yarn`, `bun`, `npx` and `bunx`
+
+The same shim for the other node package managers and the two executors:
+
+```sh
+bastion guard pnpm add left-pad@1.0.0
+bastion guard yarn add left-pad@1.0.0
+bastion guard bun add left-pad@1.0.0
+bastion guard npx --check left-pad@1.0.0
+bastion guard bunx --check left-pad@1.0.0
+```
+
+The flags, the verdict report and the fail policy are the npm section's: the
+guard's flags come before the manager command, the manager's arguments are
+forwarded unchanged, and bastion's global flags (`--data-dir`, `--cache-dir`,
+`--log-format`, `--log-level`) work both before `guard <pm>` and immediately
+after the manager name. A match always blocks; a missing or stale index, or an
+incomplete resolution, warns and proceeds interactively and fails closed under
+`--strict` or `CI`; a block exits `3` without running the manager.
+
+**pnpm, Yarn and bun** read a node project like npm. A bare install resolves the
+project's lockfile pins plus the `package.json` dependencies the lockfile does
+not pin:
+
+| Manager | Lockfile read | Notes |
+|---|---|---|
+| pnpm | `pnpm-lock.yaml` | pnpm 5–7 (`/name/version`) and pnpm 8–10 (`name@version`) keys; a peer suffix is dropped; aliased and patched keys resolve to the package they install |
+| Yarn | `yarn.lock` | Classic (v1) and Berry (v2+) formats, including indented headers; an entry whose version cannot be read makes the resolution incomplete |
+| bun | `bun.lock` | The text lockfile only; `bun.lockb`, bun's older binary lockfile, is **not parsed** |
+
+A project with a `package.json` and no readable lockfile — including a bun
+project whose only lockfile is `bun.lockb` — resolves as **incomplete**: the
+transitive dependencies are invisible, so a pass is not evidence of clean. A
+lockfile that parses but pins nothing while `package.json` names dependencies is
+treated the same way.
+
+The install commands are each manager's own: `add`, `install`/`i`, and
+`update`/`up`/`upgrade` where it exists. With no subcommand `yarn` and `bun`
+install the project; bare `pnpm` prints help, so there is nothing to check. A
+command that neither installs nor fetches (`pnpm run`, `yarn test`, `bun build`)
+is forwarded without a check. A first token that is a `package.json` script name
+(`pnpm dev`, `yarn tsc`, `bun dev`) and, for bun, an existing source file
+(`bun ./index.ts`) also proceed; any other unknown subcommand is **incomplete**,
+because it may fetch and run a package the guard never sees.
+
+**Global installs** never read the project the command happens to run in, because
+a global install has no project. `pnpm add -g`/`--global`, `yarn global add` and
+`bun add -g` check the packages they name. `yarn global upgrade` with no package
+names is incomplete (the guard keeps no global inventory); the known non-install
+`yarn global bin|dir|ls|list|remove|rm` subcommands proceed, and any other
+`yarn global` subcommand is incomplete.
+
+**Fetch-and-run.** `pnpm dlx`, `pnpm exec`, `yarn dlx` and `bun x` resolve through
+the same executor as `npx`: the guard checks the one package the command names
+and keeps a version pin only when the argument is an exact version. **`npx` and
+`bunx`** read no project and run no static pass; they check the one package they
+would fetch and run.
+
+For all of these, an unknown option, no package, several packages, a git URL or
+a local path makes the resolution **incomplete** — reported as `not matched`,
+never guessed.
+
+**pip and uv are not part of this milestone.** `pip`, `uv`, `pipx` and `uvx` are
+not registered, so `bastion guard pip` and friends are unknown subcommands. The
+Python managers are a later milestone.
 
 ## `bastion version`
 

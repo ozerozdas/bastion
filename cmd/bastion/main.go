@@ -53,8 +53,13 @@ type rootOptions struct {
 
 	paths app.Paths
 
-	// guardNPMDeps overrides the npm shim's dependency wiring in tests. A nil
-	// value uses newGuardNPMDeps.
+	// guardPMDeps overrides the shim's dependency wiring in tests. A nil
+	// value uses newGuardPMDeps.
+	guardPMDeps func(*rootOptions, string, guardShimOptions) (guardNPMDeps, error)
+
+	// guardNPMDeps overrides the npm shim's dependency wiring in tests, the
+	// npm-only form of guardPMDeps. A nil value falls back to guardPMDeps or,
+	// when that is nil too, to newGuardPMDeps.
 	guardNPMDeps func(*rootOptions, guardShimOptions) (guardNPMDeps, error)
 }
 
