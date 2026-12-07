@@ -101,6 +101,18 @@ only while `bastion serve` is open. A scan missed while bastion was closed runs 
 next start, and notifications work as they do for any other scan. Scheduled scans appear
 in the scan history with the `ui` trigger.
 
+### Verify a fix
+
+On a fix plan step with an open pull request, **Verify** scans the pull request's head
+commit and compares it with the project's latest scan. The step then shows
+**Closes N of M promised findings**, and warns with a link to the branch scan when the
+upgrade introduced new findings. The step stays in the plan until the change is merged and
+rescanned; a verification scan never replaces the project's latest scan.
+
+Verify makes no new network call: it looks up the branch head and downloads that commit's
+tarball, the same two GitHub calls a repository scan already makes. Closing the pull
+request without merging drops the verification with it.
+
 ## Reports
 
 The **Reports** page collects the saved views: licences and SBOM, the trend, CVE insights,

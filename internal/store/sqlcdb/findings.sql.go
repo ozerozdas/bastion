@@ -73,7 +73,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND (?1 IS NULL OR f.asset_id = ?1)
   AND (?2 IS NULL OR f.fingerprint = ?2)
@@ -172,10 +176,13 @@ func (q *Queries) CountLatestFindings(ctx context.Context, arg CountLatestFindin
 const earliestScanIDForFingerprint = `-- name: EarliestScanIDForFingerprint :one
 SELECT CAST(COALESCE(
     (
-        SELECT scan_id
-        FROM findings
-        WHERE asset_id = ?1 AND fingerprint = ?2
-        ORDER BY scan_id
+        SELECT f.scan_id
+        FROM findings f
+        JOIN scans s ON s.id = f.scan_id
+        WHERE f.asset_id = ?1
+          AND f.fingerprint = ?2
+          AND s.ref_override IS NULL
+        ORDER BY f.scan_id
         LIMIT 1
     ),
     0
@@ -187,10 +194,12 @@ type EarliestScanIDForFingerprintParams struct {
 	Fingerprint string
 }
 
-// Earliest scan of the same asset that already carries the fingerprint; 0 when
-// this is its first appearance. The current scan has no row for the
-// fingerprint yet (one finding per fingerprint per scan), so callers can use
-// their own scan id as the fallback.
+// Earliest default-branch scan of the same asset that already carries the
+// fingerprint; 0 when this is its first appearance. A branch scan (fix plan
+// verification, #207) is skipped, so first_seen_scan_id never points at a pull
+// request's scan. The current scan has no row for the fingerprint yet (one
+// finding per fingerprint per scan), so callers can use their own scan id as
+// the fallback.
 func (q *Queries) EarliestScanIDForFingerprint(ctx context.Context, arg EarliestScanIDForFingerprintParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, earliestScanIDForFingerprint, arg.AssetID, arg.Fingerprint)
 	var first_seen_scan_id int64
@@ -561,7 +570,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND (?4 IS NULL OR f.asset_id = ?4)
   AND (?5 IS NULL OR f.fingerprint = ?5)
