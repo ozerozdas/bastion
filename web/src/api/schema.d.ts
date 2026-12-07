@@ -2916,10 +2916,23 @@ export interface components {
              */
             scan_id: number;
             /**
+             * Format: int64
+             * @description The default-branch scan the branch scan is compared with. The diff
+             *     page takes it as its baseline (`?against=<id>`), so "see scan" shows
+             *     the same comparison the counts come from.
+             */
+            base_scan_id: number;
+            /**
              * @description The pull request branch's commit the scan was queued for, resolved
              *     on GitHub when the verification started.
              */
             head_sha: string;
+            /**
+             * @description Whether some scanner failed during the branch scan. The scan still
+             *     succeeds, but a scanner that did not run reports no findings, so the
+             *     closed count may be overstated.
+             */
+            partial: boolean;
             /** @description How many of the step's findings the verification asks the scan to close. */
             promised: number;
             /** @description How many promised findings the branch scan no longer reports. */

@@ -893,6 +893,7 @@
   "fixPlan.verify.retry": "Reintentar",
   "fixPlan.verify.again": "Verificar de nuevo",
   "fixPlan.verify.closed": "Cierra {closed} de {promised} hallazgos prometidos",
+  "fixPlan.verify.partial": "El escaneo de la rama está incompleto: algunos escáneres fallaron, así que los recuentos de cierres pueden ser demasiado altos",
   "fixPlan.verify.introduced.one": "Introdujo {count} hallazgo nuevo en la rama de la pull request",
   "fixPlan.verify.introduced.other": "Introdujo {count} hallazgos nuevos en la rama de la pull request",
   "fixPlan.verify.seeScan": "Ver el escaneo #{scan}",

@@ -5054,7 +5054,7 @@ components:
         only when `status` is `succeeded`; before that they are `0`.
       additionalProperties: false
       required:
-        [status, scan_id, head_sha, promised, closed, introduced, introduced_finding_ids]
+        [status, scan_id, head_sha, base_scan_id, partial, promised, closed, introduced, introduced_finding_ids]
       properties:
         status:
           $ref: "#/components/schemas/ScanStatus"
@@ -5066,12 +5066,26 @@ components:
             The branch scan the verification queued. It carries the pull
             request's head commit as its ref override, so it never becomes the
             asset's current scan.
+        base_scan_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            The default-branch scan the branch scan is compared with. The diff
+            page takes it as its baseline (`?against=<id>`), so "see scan" shows
+            the same comparison the counts come from.
         head_sha:
           type: string
           pattern: "^[0-9a-f]{40}$"
           description: |
             The pull request branch's commit the scan was queued for, resolved
             on GitHub when the verification started.
+        partial:
+          type: boolean
+          description: |
+            Whether some scanner failed during the branch scan. The scan still
+            succeeds, but a scanner that did not run reports no findings, so the
+            closed count may be overstated.
         promised:
           type: integer
           minimum: 0

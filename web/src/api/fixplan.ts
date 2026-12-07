@@ -4,7 +4,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 
-import { verificationPollInterval } from '../lib/fixplan-verify'
+import { verificationPollInterval, withQueuedVerification } from '../lib/fixplan-verify'
 import { api } from './client'
 import type { components } from './schema'
 
@@ -66,8 +66,9 @@ export function useOpenFixPlanPullRequest(assetId: number | undefined) {
 /**
  * useVerifyFixPlanPullRequest scans the recorded pull request's head commit
  * (#207) and rereads the plan, whose step now carries the verification. The
- * endpoint answers 202 with the queued verification; the outcome arrives with
- * the next plan read.
+ * endpoint answers 202 with the queued verification; it is written into the
+ * cached plan first so the step turns pending at once, then the plan is
+ * reread for the outcome.
  */
 export function useVerifyFixPlanPullRequest(assetId: number | undefined) {
   const queryClient = useQueryClient()
@@ -77,7 +78,13 @@ export function useVerifyFixPlanPullRequest(assetId: number | undefined) {
         `/api/assets/${String(assetId)}/fix-plan/verify`,
         input,
       ),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: [...fixPlanKey, assetId] }),
+    onSuccess: (verification, input) => {
+      queryClient.setQueryData<FixPlan>([...fixPlanKey, assetId], (plan) =>
+        withQueuedVerification(plan, input, verification),
+      )
+      return queryClient.invalidateQueries({
+        queryKey: [...fixPlanKey, assetId],
+      })
+    },
   })
 }

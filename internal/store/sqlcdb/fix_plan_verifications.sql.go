@@ -51,7 +51,11 @@ SELECT
     v.promised_fingerprints,
     v.created_at,
     s.status AS scan_status,
-    s.error AS scan_error
+    s.error AS scan_error,
+    EXISTS (
+        SELECT 1 FROM scanner_runs sr
+        WHERE sr.scan_id = v.scan_id AND sr.status = 'failed'
+    ) AS scan_partial
 FROM fix_plan_verifications v
 JOIN scans s ON s.id = v.scan_id
 WHERE v.asset_id = ?1
@@ -72,6 +76,7 @@ type ListFixPlanVerificationsRow struct {
 	CreatedAt            string
 	ScanStatus           string
 	ScanError            sql.NullString
+	ScanPartial          bool
 }
 
 // Every verification of one asset with the status of the scan it runs, so the
@@ -99,6 +104,7 @@ func (q *Queries) ListFixPlanVerifications(ctx context.Context, assetID int64) (
 			&i.CreatedAt,
 			&i.ScanStatus,
 			&i.ScanError,
+			&i.ScanPartial,
 		); err != nil {
 			return nil, err
 		}

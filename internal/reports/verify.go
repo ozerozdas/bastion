@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ozerozdas/bastion/internal/connections"
@@ -97,6 +98,9 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 		return fixplan.Verification{}, fmt.Errorf("%w: connection %d is %s, not github", ErrPullRequestUnsupported, asset.ConnectionID.Int64, kind)
 	}
 
+	// The pull request and its current head are resolved before anything is
+	// reused: a verification of a replaced pull request or of an older head
+	// commit is stale, and returning it would report the wrong diff.
 	record, ok, err := recordedPullRequest(ctx, queries, assetID, ecosystem, pkg, target)
 	if err != nil {
 		return fixplan.Verification{}, err
@@ -104,39 +108,6 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 	if !ok {
 		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s", ErrVerificationNoPullRequest, ecosystem, pkg, target)
 	}
-
-	// The baseline is the asset's current default-branch scan: the fix plan and
-	// the "closes" count must compare against what the asset looks like now.
-	base, err := queries.GetLatestSucceededScan(ctx, assetID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return fixplan.Verification{}, fmt.Errorf("%w: asset %d has no succeeded scan to compare with", ErrConflict, assetID)
-		}
-		return fixplan.Verification{}, fmt.Errorf("reports: latest succeeded scan of asset %d: %w", assetID, err)
-	}
-
-	rows, err := queries.ListLatestFindings(ctx, sqlcdb.ListLatestFindingsParams{
-		AssetID: assetID,
-		Type:    string(findings.TypeVulnerability),
-		Status:  FindingStatusOpen,
-		Now:     s.expiryNow(),
-		Limit:   allRows,
-		Offset:  0,
-	})
-	if err != nil {
-		return fixplan.Verification{}, fmt.Errorf("reports: list findings for the verification: %w", err)
-	}
-	step, ok := matchStep(rows, ecosystem, pkg, target)
-	if !ok {
-		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s is not in the asset's current fix plan", ErrPullRequestStep, ecosystem, pkg, target)
-	}
-	promised := promisedFingerprints(rows, step.FindingIDs)
-	if len(promised) == 0 {
-		// The step's findings vanished between reads. Verifying would report a
-		// meaningless "closes 0 of 0", so refuse instead of guessing.
-		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s has no open findings left", ErrPullRequestStep, ecosystem, pkg, target)
-	}
-
 	owner, name, err := splitRepo(asset.Ref)
 	if err != nil {
 		return fixplan.Verification{}, err
@@ -152,6 +123,60 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 	headSHA, err := client.ResolveSHA(ctx, owner, name, record.Branch)
 	if err != nil {
 		return fixplan.Verification{}, fmt.Errorf("%w: resolve %s@%s: %w", connections.ErrUpstream, asset.Ref, record.Branch, err)
+	}
+
+	// The check, the queue and the record are one step: without the lock two
+	// concurrent requests both see no verification in flight and both queue a
+	// scan. bastion runs as a single local process, so an in-process lock is
+	// enough.
+	lock := s.verificationLock(assetID, ecosystem, pkg, target)
+	lock.Lock()
+	defer lock.Unlock()
+
+	// A second click while the branch scan is still queued or running returns
+	// the verification in flight instead of queueing another scan — but only
+	// when it is the same pull request at the same head commit.
+	inFlight, ok, err := inFlightVerification(ctx, queries, assetID, ecosystem, pkg, target, record.Number, headSHA)
+	if err != nil {
+		return fixplan.Verification{}, err
+	}
+	if ok {
+		return inFlight, nil
+	}
+
+	// The baseline is the asset's current default-branch scan: the fix plan and
+	// the "closes" count must compare against what the asset looks like now.
+	base, err := queries.GetLatestSucceededScan(ctx, assetID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fixplan.Verification{}, fmt.Errorf("%w: asset %d has no succeeded scan to compare with", ErrConflict, assetID)
+		}
+		return fixplan.Verification{}, fmt.Errorf("reports: latest succeeded scan of asset %d: %w", assetID, err)
+	}
+
+	// The step and its promise come from that same base scan, not from a second
+	// "latest findings" read: a scan landing between the two reads would
+	// otherwise promise findings the diff never compares against.
+	rows, err := queries.ListFindingsByScan(ctx, sqlcdb.ListFindingsByScanParams{
+		ScanID: base.ID,
+		Type:   string(findings.TypeVulnerability),
+		Status: FindingStatusOpen,
+		Now:    s.expiryNow(),
+		Limit:  allRows,
+		Offset: 0,
+	})
+	if err != nil {
+		return fixplan.Verification{}, fmt.Errorf("reports: list findings for the verification: %w", err)
+	}
+	step, ok := matchStep(scanFindingInputs(rows), ecosystem, pkg, target)
+	if !ok {
+		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s is not in the asset's current fix plan", ErrPullRequestStep, ecosystem, pkg, target)
+	}
+	promised := promisedFingerprints(rows, step.FindingIDs)
+	if len(promised) == 0 {
+		// The step's findings vanished between reads. Verifying would report a
+		// meaningless "closes 0 of 0", so refuse instead of guessing.
+		return fixplan.Verification{}, fmt.Errorf("%w: %s %s to %s has no open findings left", ErrPullRequestStep, ecosystem, pkg, target)
 	}
 
 	scanID, err := s.scans.EnqueueRef(ctx, assetID, store.ScanTriggerVerify, headSHA)
@@ -179,11 +204,54 @@ func (s *Service) OpenFixPlanVerification(ctx context.Context, assetID int64, in
 	}
 
 	return fixplan.Verification{
-		Status:   string(store.ScanStatusQueued),
-		ScanID:   scanID,
-		HeadSHA:  headSHA,
-		Promised: len(promised),
+		Status:     string(store.ScanStatusQueued),
+		ScanID:     scanID,
+		BaseScanID: base.ID,
+		HeadSHA:    headSHA,
+		Promised:   len(promised),
 	}, nil
+}
+
+// inFlightVerification finds a recorded verification of the step whose branch
+// scan is still queued or running. It is what a repeated verify returns, so a
+// double click never queues two scans of the same branch. Only the same pull
+// request at the same head commit counts: a replaced pull request or a new head
+// commit needs a fresh scan of the current head.
+func inFlightVerification(ctx context.Context, queries *sqlcdb.Queries, assetID int64, ecosystem, pkg, target string, pullNumber int64, headSHA string) (fixplan.Verification, bool, error) {
+	rows, err := queries.ListFixPlanVerifications(ctx, assetID)
+	if err != nil {
+		return fixplan.Verification{}, false, fmt.Errorf("reports: list fix plan verifications: %w", err)
+	}
+	key := stepKey(ecosystem, pkg, target)
+	for _, row := range rows {
+		if stepKey(row.Ecosystem, row.Package, row.Target) != key {
+			continue
+		}
+		if row.PullNumber != pullNumber || row.HeadSha != headSHA {
+			continue
+		}
+		if row.ScanStatus != store.ScanStatusQueued && row.ScanStatus != store.ScanStatusRunning {
+			continue
+		}
+		return fixplan.Verification{
+			Status:     row.ScanStatus,
+			ScanID:     row.ScanID,
+			BaseScanID: row.BaseScanID,
+			Partial:    row.ScanPartial,
+			HeadSHA:    row.HeadSha,
+			Promised:   len(decodeFingerprints(row.PromisedFingerprints)),
+		}, true, nil
+	}
+	return fixplan.Verification{}, false, nil
+}
+
+// verificationLock returns the mutex that serializes verifications of one
+// asset's step. Entries live for the process lifetime; there is one per asset
+// and step, so the map stays as small as the plans the server has served.
+func (s *Service) verificationLock(assetID int64, ecosystem, pkg, target string) *sync.Mutex {
+	key := fmt.Sprintf("%d/%s", assetID, stepKey(ecosystem, pkg, target))
+	lock, _ := s.verifyLocks.LoadOrStore(key, &sync.Mutex{})
+	return lock.(*sync.Mutex)
 }
 
 // recordedPullRequest finds the pull request recorded for one step, by the same
@@ -204,7 +272,7 @@ func recordedPullRequest(ctx context.Context, queries *sqlcdb.Queries, assetID i
 
 // promisedFingerprints is the fingerprint of every finding of the step: what
 // the verification asks the branch scan to stop reporting.
-func promisedFingerprints(rows []sqlcdb.ListLatestFindingsRow, ids []int64) []string {
+func promisedFingerprints(rows []sqlcdb.ListFindingsByScanRow, ids []int64) []string {
 	wanted := make(map[int64]struct{}, len(ids))
 	for _, id := range ids {
 		wanted[id] = struct{}{}
@@ -218,6 +286,23 @@ func promisedFingerprints(rows []sqlcdb.ListLatestFindingsRow, ids []int64) []st
 	return out
 }
 
+// scanFindingInputs maps one scan's findings to the fix plan's inputs, so the
+// step is built from the same rows its promise is read from.
+func scanFindingInputs(rows []sqlcdb.ListFindingsByScanRow) []fixplan.Input {
+	inputs := make([]fixplan.Input, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, fixplan.Input{
+			ID:             row.ID,
+			Ecosystem:      row.Ecosystem.String,
+			PackageName:    row.PackageName.String,
+			PackageVersion: row.PackageVersion.String,
+			FixedVersion:   row.FixedVersion.String,
+			Severity:       findings.Severity(row.Severity),
+		})
+	}
+	return inputs
+}
+
 // attachVerifications attaches each step's recorded verification, counting
 // what the branch scan closed and introduced once it succeeded (#207). A read
 // never fails because of this: a failed diff leaves the status and no counts.
@@ -225,7 +310,8 @@ func (s *Service) attachVerifications(ctx context.Context, asset sqlcdb.Asset, p
 	if len(plan.Steps) == 0 {
 		return
 	}
-	rows, err := sqlcdb.New(s.db).ListFixPlanVerifications(ctx, asset.ID)
+	queries := sqlcdb.New(s.db)
+	rows, err := queries.ListFixPlanVerifications(ctx, asset.ID)
 	if err != nil {
 		slog.Warn("could not read the fix plan verifications", "asset", asset.ID, "error", err)
 		return
@@ -241,12 +327,32 @@ func (s *Service) attachVerifications(ctx context.Context, asset sqlcdb.Asset, p
 	for _, row := range rows {
 		index, ok := byKey[stepKey(row.Ecosystem, row.Package, row.Target)]
 		if !ok {
+			// The step is gone from the plan (its findings closed elsewhere, or
+			// the target changed), so the verification can never land again.
+			// Drop it, or a re-verify of a later step with the same key would
+			// start from a stale row. A scan still queued or running is left
+			// alone: it has not settled, and the next read can drop it.
+			if row.ScanStatus == store.ScanStatusQueued || row.ScanStatus == store.ScanStatusRunning {
+				continue
+			}
+			if err := queries.DeleteFixPlanVerification(ctx, sqlcdb.DeleteFixPlanVerificationParams{
+				AssetID:   asset.ID,
+				Ecosystem: row.Ecosystem,
+				Package:   row.Package,
+				Target:    row.Target,
+			}); err != nil {
+				slog.Warn("could not delete an orphaned fix plan verification",
+					"asset", asset.ID, "ecosystem", row.Ecosystem,
+					"package", row.Package, "target", row.Target, "error", err)
+			}
 			continue
 		}
 		verification := fixplan.Verification{
-			Status:  row.ScanStatus,
-			ScanID:  row.ScanID,
-			HeadSHA: row.HeadSha,
+			Status:     row.ScanStatus,
+			ScanID:     row.ScanID,
+			BaseScanID: row.BaseScanID,
+			Partial:    row.ScanPartial,
+			HeadSHA:    row.HeadSha,
 		}
 		promised := decodeFingerprints(row.PromisedFingerprints)
 		verification.Promised = len(promised)

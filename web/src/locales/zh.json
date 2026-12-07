@@ -893,6 +893,7 @@
   "fixPlan.verify.retry": "重试",
   "fixPlan.verify.again": "再次验证",
   "fixPlan.verify.closed": "关闭 {promised} 个承诺问题中的 {closed} 个",
+  "fixPlan.verify.partial": "分支扫描不完整：部分扫描器失败，关闭计数可能偏高",
   "fixPlan.verify.introduced.one": "拉取请求分支新增 {count} 个问题",
   "fixPlan.verify.introduced.other": "拉取请求分支新增 {count} 个问题",
   "fixPlan.verify.seeScan": "查看扫描 #{scan}",

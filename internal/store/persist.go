@@ -16,6 +16,7 @@ import (
 // intermediate: StartScan queues a scan, MarkScanRunning moves it on.
 const (
 	ScanStatusQueued    = "queued"
+	ScanStatusRunning   = "running"
 	ScanStatusSucceeded = "succeeded"
 	ScanStatusFailed    = "failed"
 	ScanStatusCanceled  = "canceled"

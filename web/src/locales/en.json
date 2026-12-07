@@ -893,6 +893,7 @@
   "fixPlan.verify.retry": "Retry",
   "fixPlan.verify.again": "Verify again",
   "fixPlan.verify.closed": "Closes {closed} of {promised} promised findings",
+  "fixPlan.verify.partial": "Branch scan incomplete: some scanners failed, so closed counts may be overstated",
   "fixPlan.verify.introduced.one": "Introduced {count} new finding on the pull request branch",
   "fixPlan.verify.introduced.other": "Introduced {count} new findings on the pull request branch",
   "fixPlan.verify.seeScan": "See scan #{scan}",

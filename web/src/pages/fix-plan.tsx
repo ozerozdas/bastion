@@ -730,6 +730,7 @@ function StepVerification({
         <Link
           to="/scans/$scanId/diff"
           params={{ scanId: String(verification.scan_id) }}
+          search={{ against: verification.base_scan_id }}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
           className="text-[0.6875rem] text-muted underline"
@@ -786,6 +787,11 @@ function VerificationOutcome({
           promised: verification.promised,
         })}
       </span>
+      {verification.partial ? (
+        <span className="text-[0.6875rem] text-medium">
+          {t('fixPlan.verify.partial')}
+        </span>
+      ) : null}
       {verification.introduced > 0 ? (
         <>
           <span className="text-[0.6875rem] text-medium">
@@ -794,6 +800,7 @@ function VerificationOutcome({
           <Link
             to="/scans/$scanId/diff"
             params={{ scanId: String(verification.scan_id) }}
+            search={{ against: verification.base_scan_id }}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
             className="text-[0.6875rem] text-medium underline"

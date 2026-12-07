@@ -721,6 +721,8 @@ func fixPlanVerificationResponse(verification *fixplan.Verification) *gen.FixPla
 	return &gen.FixPlanVerification{
 		Status:               gen.ScanStatus(verification.Status),
 		ScanId:               verification.ScanID,
+		BaseScanId:           verification.BaseScanID,
+		Partial:              verification.Partial,
 		HeadSha:              verification.HeadSHA,
 		Promised:             verification.Promised,
 		Closed:               verification.Closed,

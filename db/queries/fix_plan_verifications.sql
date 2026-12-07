@@ -47,7 +47,11 @@ SELECT
     v.promised_fingerprints,
     v.created_at,
     s.status AS scan_status,
-    s.error AS scan_error
+    s.error AS scan_error,
+    EXISTS (
+        SELECT 1 FROM scanner_runs sr
+        WHERE sr.scan_id = v.scan_id AND sr.status = 'failed'
+    ) AS scan_partial
 FROM fix_plan_verifications v
 JOIN scans s ON s.id = v.scan_id
 WHERE v.asset_id = sqlc.arg(asset_id)

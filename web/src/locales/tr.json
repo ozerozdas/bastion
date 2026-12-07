@@ -893,6 +893,7 @@
   "fixPlan.verify.retry": "Yeniden dene",
   "fixPlan.verify.again": "Yeniden doğrula",
   "fixPlan.verify.closed": "Söz verilen {promised} bulgudan {closed} tanesini kapatıyor",
+  "fixPlan.verify.partial": "Dal taraması eksik: bazı tarayıcılar başarısız oldu, bu yüzden kapatılan sayısı fazla görünebilir",
   "fixPlan.verify.introduced.one": "Pull request dalında {count} yeni bulgu eklendi",
   "fixPlan.verify.introduced.other": "Pull request dalında {count} yeni bulgu eklendi",
   "fixPlan.verify.seeScan": "Tarama #{scan} öğesine bakın",

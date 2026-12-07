@@ -114,6 +114,14 @@ type Verification struct {
 	Status string
 	// ScanID is the branch scan the counts come from.
 	ScanID int64
+	// BaseScanID is the default-branch scan that scan is compared with. The
+	// diff page takes it as its baseline, so "see scan" shows the comparison
+	// the counts come from.
+	BaseScanID int64
+	// Partial reports that some scanner failed during the branch scan. The scan
+	// still succeeded, but a scanner that did not run reports no findings, so
+	// Closed may be overstated.
+	Partial bool
 	// HeadSHA is the commit the pull request branch pointed at when the
 	// verification was queued.
 	HeadSHA string
