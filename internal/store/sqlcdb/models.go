@@ -67,6 +67,7 @@ type Finding struct {
 	Scanners        string
 	Reachability    sql.NullString
 	CWE             string
+	RulePack        sql.NullString
 }
 
 type FindingRule struct {

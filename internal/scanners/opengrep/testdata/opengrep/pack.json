@@ -1,0 +1,27 @@
+{
+  "version": "1.33.1",
+  "results": [
+    {
+      "check_id": "rules.python.lang.security.audit.eval-detected",
+      "path": "/repo/app.py",
+      "start": { "line": 4 },
+      "extra": {
+        "message": "Detected the use of eval().",
+        "severity": "WARNING",
+        "lines": "    return eval(x)"
+      }
+    },
+    {
+      "check_id": "bastion.custom.no-eval",
+      "rule_pack": "custom",
+      "path": "/repo/app.py",
+      "start": { "line": 2 },
+      "extra": {
+        "message": "Custom rule - eval() is not allowed",
+        "severity": "ERROR",
+        "lines": "    return eval(user_input)"
+      }
+    }
+  ],
+  "errors": []
+}

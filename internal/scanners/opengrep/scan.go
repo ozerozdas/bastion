@@ -69,6 +69,8 @@ type scanModule interface {
 	Status() Status
 	EnsureInstalled(ctx context.Context) error
 	run(ctx context.Context, dir string) (runOutput, error)
+	runPack(ctx context.Context, dir, packDir string) (runOutput, error)
+	rulePacks() ([]rulePack, []string)
 }
 
 // Scanner adapts the downloaded module to the scanners.Scanner interface.
@@ -133,21 +135,86 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, _ scanners.Op
 		return nil, errors.New("opengrep: module is not installed; enable SAST to download it")
 	}
 
+	packs, warnings := s.module.rulePacks()
 	run, err := s.module.run(ctx, ws.Dir)
 	if err != nil {
 		return nil, err
 	}
+	warnings = append(warnings, run.warnings...)
 	raw := &scanners.RawResult{
 		Scanner:      Name,
 		Version:      Version,
 		WorkspaceDir: ws.Dir,
-		Warnings:     run.warnings,
+		Warnings:     warnings,
 	}
-	// A truncated or timed-out stream is not valid JSON; the warning says the
-	// run was partial, and Normalize then yields no findings rather than an
-	// error.
-	if !run.timedOut && !run.truncated {
-		raw.Raw = run.stdout
+
+	// The bundled rules are the only config: keep their report byte-for-byte.
+	if len(packs) == 0 {
+		// A truncated or timed-out stream is not valid JSON; the warning says
+		// the run was partial, and Normalize then yields no findings rather
+		// than an error.
+		if !run.timedOut && !run.truncated {
+			raw.Raw = run.stdout
+		}
+		return raw, nil
+	}
+
+	// A pack is its own invocation, so every result in its report belongs to
+	// that pack. The reports are composed into one document and each result
+	// carries its pack, which Normalize reads back. A pack that fails or
+	// returns unreadable output is a warning: it never drops the bundled
+	// findings or another pack's.
+	combined := jsonReport{}
+	haveReport := false
+	if !run.timedOut && !run.truncated && len(run.stdout) > 0 {
+		var report jsonReport
+		if err := json.Unmarshal(run.stdout, &report); err != nil {
+			return nil, fmt.Errorf("opengrep: decode report: %w", err)
+		}
+		combined.Results = append(combined.Results, report.Results...)
+		combined.Errors = append(combined.Errors, report.Errors...)
+		haveReport = true
+	}
+	for _, pack := range packs {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		out, err := s.module.runPack(ctx, ws.Dir, pack.dir)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			raw.Warnings = append(raw.Warnings,
+				fmt.Sprintf("opengrep: rule pack %q failed: %v", pack.name, err))
+			continue
+		}
+		for _, warning := range out.warnings {
+			raw.Warnings = append(raw.Warnings,
+				fmt.Sprintf("opengrep: rule pack %q: %s", pack.name, warning))
+		}
+		if out.timedOut || out.truncated || len(out.stdout) == 0 {
+			continue
+		}
+		var report jsonReport
+		if err := json.Unmarshal(out.stdout, &report); err != nil {
+			raw.Warnings = append(raw.Warnings,
+				fmt.Sprintf("opengrep: rule pack %q returned unreadable output: %v", pack.name, err))
+			continue
+		}
+		for i := range report.Results {
+			report.Results[i].RulePack = pack.name
+			report.Results[i].CheckID = canonicalPackRuleID(report.Results[i].CheckID, pack.ids)
+		}
+		combined.Results = append(combined.Results, report.Results...)
+		combined.Errors = append(combined.Errors, report.Errors...)
+		haveReport = true
+	}
+	if haveReport {
+		encoded, err := json.Marshal(combined)
+		if err != nil {
+			return nil, fmt.Errorf("opengrep: compose report: %w", err)
+		}
+		raw.Raw = encoded
 	}
 	return raw, nil
 }
@@ -165,6 +232,19 @@ type runOutput struct {
 // and becomes a warning, not an error, so partial coverage is visible without
 // failing the scan. A canceled scan returns the caller's error.
 func (s *Service) run(ctx context.Context, dir string) (runOutput, error) {
+	return s.runArgs(ctx, dir, rulesDirName)
+}
+
+// runPack runs opengrep with one user rule pack as an extra config. It is a
+// separate invocation so every result in its report can be attributed to that
+// pack without guessing how opengrep prefixes a check id.
+func (s *Service) runPack(ctx context.Context, dir, packDir string) (runOutput, error) {
+	return s.runArgs(ctx, dir, packDir)
+}
+
+// runArgs executes one opengrep invocation with a minimal environment and hard
+// budgets.
+func (s *Service) runArgs(ctx context.Context, dir, config string) (runOutput, error) {
 	binary := s.executable
 	if binary == "" {
 		binary = s.BinaryPath()
@@ -179,10 +259,11 @@ func (s *Service) run(ctx context.Context, dir string) (runOutput, error) {
 
 	// The executable is the downloaded module (or a test stand-in), never
 	// input.
-	cmd := exec.Command(binary, s.args(absDir)...) // #nosec G204 -- fixed module binary, not user input
-	// opengrep's config is the relative rules directory, and the child runs
+	cmd := exec.Command(binary, s.scanArgs(absDir, config)...) // #nosec G204 -- fixed module binary, not user input
+	// The bundled config is the relative rules directory and the child runs
 	// from the module directory: that keeps the check-id prefix stable
-	// ("rules.") and strips to the upstream rule id.
+	// ("rules.") and strips to the upstream rule id. A pack config is absolute
+	// because pack directories live in the data directory.
 	cmd.Dir = s.Dir()
 	cmd.Env = childEnv(os.Environ())
 	cmd.WaitDelay = childWaitDelay
@@ -259,15 +340,15 @@ func (s *Service) run(ctx context.Context, dir string) (runOutput, error) {
 	return out, nil
 }
 
-// args builds the opengrep command line. It uses the semgrep-compatible flags
-// this pinned release actually has: --metrics does not exist in v1.33.1, so
-// version checking is disabled instead.
-func (s *Service) args(dir string) []string {
+// scanArgs builds the opengrep command line for one config. It uses the
+// semgrep-compatible flags this pinned release actually has: --metrics does not
+// exist in v1.33.1, so version checking is disabled instead.
+func (s *Service) scanArgs(dir, config string) []string {
 	return []string{
 		"scan",
 		"--json",
 		"--disable-version-check",
-		"--config", rulesDirName,
+		"--config", config,
 		"--timeout", fmt.Sprint(perRuleTimeoutSeconds),
 		"--max-target-bytes", fmt.Sprint(maxTargetBytes),
 		"--exclude", ".git",
@@ -343,8 +424,12 @@ type jsonReport struct {
 
 type jsonResult struct {
 	CheckID string `json:"check_id"`
-	Path    string `json:"path"`
-	Start   struct {
+	// RulePack is bastion's own field: it is never part of opengrep's report,
+	// but the composed report carries it so a pack result stays attributable
+	// when Normalize reads it back.
+	RulePack string `json:"rule_pack,omitempty"`
+	Path     string `json:"path"`
+	Start    struct {
 		Line int `json:"line"`
 	} `json:"start"`
 	Extra struct {
@@ -440,6 +525,7 @@ func parse(data []byte, root string, asset findings.Asset) ([]findings.Finding, 
 			Title:       title,
 			Location:    location,
 			CWE:         findings.NormalizeCWEIDs(result.Extra.Metadata.CWE),
+			RulePack:    strings.TrimSpace(result.RulePack),
 			Scanner:     Name,
 			SnippetHash: snippet,
 		}
@@ -475,6 +561,23 @@ func (s *Scanner) Normalize(raw *scanners.RawResult, asset findings.Asset) ([]fi
 	}
 	raw.Warnings = append(raw.Warnings, warnings...)
 	return found, nil, nil
+}
+
+// canonicalPackRuleID maps a pack invocation's check id back to the rule id the
+// pack declares. opengrep prefixes a check id with the config path, whose exact
+// shape depends on how the config was passed, so the known ids are matched by
+// suffix instead of assuming a prefix.
+func canonicalPackRuleID(checkID string, ids []string) string {
+	id := strings.TrimSpace(checkID)
+	if id == "" {
+		return id
+	}
+	for _, known := range ids {
+		if id == known || strings.HasSuffix(id, "."+known) {
+			return known
+		}
+	}
+	return ruleID(id)
 }
 
 // ruleID strips opengrep's config-directory prefix from a check id.

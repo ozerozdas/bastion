@@ -191,6 +191,7 @@ func findingFromRow(row sqlcdb.ListFindingsByScanRow) (findings.Finding, error) 
 		Scanner:        row.Scanner,
 		Scanners:       scanners,
 		CWE:            cwe,
+		RulePack:       row.RulePack.String,
 		Fingerprint:    row.Fingerprint,
 		Occurrences:    int(row.Occurrences),
 	}

@@ -221,9 +221,13 @@ func TestChildEnvDropsSecrets(t *testing.T) {
 
 // fakeModule stubs the downloaded module for the enabled/disabled tests.
 type fakeModule struct {
-	enabled bool
-	raw     []byte
-	err     error
+	enabled      bool
+	raw          []byte
+	err          error
+	packs        []rulePack
+	packWarnings []string
+	packRaw      []byte
+	packErr      error
 }
 
 func (f *fakeModule) Enabled() bool { return f.enabled }
@@ -234,6 +238,10 @@ func (f *fakeModule) EnsureInstalled(context.Context) error { return f.err }
 func (f *fakeModule) run(context.Context, string) (runOutput, error) {
 	return runOutput{stdout: f.raw}, nil
 }
+func (f *fakeModule) runPack(context.Context, string, string) (runOutput, error) {
+	return runOutput{stdout: f.packRaw}, f.packErr
+}
+func (f *fakeModule) rulePacks() ([]rulePack, []string) { return f.packs, f.packWarnings }
 
 func TestScannerSupportsOnlyEnabledSourceScans(t *testing.T) {
 	document := []byte(`{"results":[{"check_id":"rules.python.eval","path":"/repo/app.py",
@@ -275,5 +283,158 @@ func TestDisabledScanExcludesSASTFindings(t *testing.T) {
 	scanner := &Scanner{module: &fakeModule{enabled: false}}
 	if scanner.Supports(sources.KindRepo) {
 		t.Fatal("disabled SAST was included in a repository scan")
+	}
+}
+
+func TestNormalizeRulePackGolden(t *testing.T) {
+	input, err := os.ReadFile(filepath.Join("testdata", "opengrep", "pack.json"))
+	if err != nil {
+		t.Fatalf("read input: %v", err)
+	}
+
+	raw := &scanners.RawResult{
+		Scanner:      Name,
+		Version:      Version,
+		WorkspaceDir: "/repo",
+		Raw:          input,
+	}
+	fs, pkgs, err := NewScanner(nil).Normalize(raw, goldenAsset())
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+
+	testutil.AssertJSON(t, filepath.Join("testdata", "opengrep", "expected_pack.json"), struct {
+		Findings []findings.Finding `json:"findings"`
+		Packages []findings.Package `json:"packages"`
+	}{Findings: fs, Packages: pkgs})
+
+	var pack findings.Finding
+	for _, f := range fs {
+		if f.RulePack != "" {
+			pack = f
+		}
+	}
+	if pack.RulePack != "custom" {
+		t.Fatalf("rule pack = %q, want custom (findings %+v)", pack.RulePack, fs)
+	}
+	if pack.RuleID != "bastion.custom.no-eval" {
+		t.Fatalf("rule id = %q, want the pack's own id", pack.RuleID)
+	}
+	if pack.Scanner != Name || pack.Type != findings.TypeSAST {
+		t.Fatalf("pack finding scanner/type = %q/%q, want opengrep/sast", pack.Scanner, pack.Type)
+	}
+}
+
+func TestRulePacksDiscovery(t *testing.T) {
+	service := New(Config{DataDir: filepath.Join("testdata")})
+	packs, warnings := service.rulePacks()
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v, want none", warnings)
+	}
+	if len(packs) != 1 || packs[0].name != "custom" {
+		t.Fatalf("packs = %+v, want one custom pack", packs)
+	}
+	if !slices.Contains(packs[0].ids, "bastion.custom.no-eval") {
+		t.Fatalf("pack ids = %v, want bastion.custom.no-eval", packs[0].ids)
+	}
+}
+
+func TestRulePackDiscoverySkipsInvalidPacks(t *testing.T) {
+	root := t.TempDir()
+	writePack := func(name, file, body string) {
+		t.Helper()
+		dir := filepath.Join(root, packsDirName, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("create pack: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
+			t.Fatalf("write rule: %v", err)
+		}
+	}
+	writePack("good", "rules.yaml", "rules:\n  - id: good.rule\n    message: ok\n    severity: WARNING\n    languages: [go]\n    pattern: foo()\n")
+	writePack("no-message", "rules.yaml", "rules:\n  - id: bad.rule\n    severity: WARNING\n    languages: [go]\n    pattern: foo()\n")
+	writePack("Bad Name", "rules.yml", "rules: []\n")
+
+	packs, warnings := New(Config{DataDir: root}).rulePacks()
+	if len(packs) != 1 || packs[0].name != "good" {
+		t.Fatalf("packs = %+v, want only good", packs)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{`"no-message"`, "rules.yaml", "has no message", `"Bad Name"`} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings = %v, want %q", warnings, want)
+		}
+	}
+}
+
+func TestScanAttributesPackResults(t *testing.T) {
+	service := New(Config{DataDir: "testdata"})
+	packs, warnings := service.rulePacks()
+	if len(warnings) != 0 || len(packs) != 1 {
+		t.Fatalf("packs = %+v, warnings = %v", packs, warnings)
+	}
+	module := &fakeModule{
+		enabled: true,
+		raw: []byte(`{"results":[{"check_id":"rules.python.eval","path":"/repo/app.py",
+			"start":{"line":4},"extra":{"message":"bundled","severity":"WARNING","lines":"eval(x)"}}]}`),
+		packs: packs,
+		packRaw: []byte(`{"results":[{"check_id":"testdata/rules/custom.bastion.custom.no-eval","path":"/repo/app.py",
+			"start":{"line":2},"extra":{"message":"pack","severity":"ERROR","lines":"eval(y)"}}]}`),
+	}
+	scanner := &Scanner{module: module, force: true}
+	raw, err := scanner.Scan(t.Context(), &sources.Workspace{Dir: "/repo"}, scanners.Options{})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	fs, _, err := scanner.Normalize(raw, goldenAsset())
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if len(fs) != 2 {
+		t.Fatalf("findings = %d, want 2: %+v", len(fs), fs)
+	}
+	byRule := make(map[string]findings.Finding, len(fs))
+	for _, f := range fs {
+		byRule[f.RuleID] = f
+	}
+	bundled, ok := byRule["python.eval"]
+	if !ok || bundled.RulePack != "" {
+		t.Fatalf("bundled finding = %+v, want no rule pack", bundled)
+	}
+	packFinding, ok := byRule["bastion.custom.no-eval"]
+	if !ok {
+		t.Fatalf("pack finding missing: %+v", fs)
+	}
+	if packFinding.RulePack != "custom" || packFinding.Scanner != Name {
+		t.Fatalf("pack finding = %+v, want rule pack custom and scanner opengrep", packFinding)
+	}
+}
+
+func TestScanKeepsBundledResultsWhenPackFails(t *testing.T) {
+	module := &fakeModule{
+		enabled: true,
+		raw: []byte(`{"results":[{"check_id":"rules.python.eval","path":"/repo/app.py",
+			"start":{"line":4},"extra":{"message":"bundled","severity":"WARNING","lines":"eval(x)"}}]}`),
+		packs:        []rulePack{{name: "broken", dir: "/packs/broken"}},
+		packWarnings: []string{`opengrep: skipping rule pack "invalid": rules.yaml: rule "x" has no message`},
+		packErr:      fmt.Errorf("exit status 2"),
+	}
+	scanner := &Scanner{module: module, force: true}
+	raw, err := scanner.Scan(t.Context(), &sources.Workspace{Dir: "/repo"}, scanners.Options{})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	fs, _, err := scanner.Normalize(raw, goldenAsset())
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if len(fs) != 1 || fs[0].RuleID != "python.eval" {
+		t.Fatalf("findings = %+v, want the bundled finding", fs)
+	}
+	joined := strings.Join(raw.Warnings, "\n")
+	for _, want := range []string{`"invalid"`, "has no message", `"broken"`} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings = %v, want %q", raw.Warnings, want)
+		}
 	}
 }

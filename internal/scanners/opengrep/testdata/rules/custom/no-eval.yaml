@@ -1,0 +1,6 @@
+rules:
+  - id: bastion.custom.no-eval
+    message: Custom rule - eval() is not allowed
+    severity: ERROR
+    languages: [python]
+    pattern: eval(...)

@@ -11,6 +11,7 @@ Precedence everywhere: **flag > environment variable > platform default**.
 | Trivy DB and checks | `<cache>/trivy` | `<cache>/trivy` | `<cache>\trivy` | via cache dir |
 | Local malware index and its metadata | `<cache>/malware-index` | `<cache>/malware-index` | `<cache>\malware-index` | via cache dir |
 | Repo workspaces | `<cache>/workspaces` | `<cache>/workspaces` | `<cache>\workspaces` | via cache dir |
+| Opengrep user rule packs | `<data>/rules` | `<data>/rules` | `<data>\rules` | via data dir |
 
 The defaults follow Go's `os.UserConfigDir()` and `os.UserCacheDir()`. On Windows that is
 `%AppData%` (`C:\Users\<user>\AppData\Roaming`) for data and `%LocalAppData%`
@@ -31,6 +32,30 @@ When the index is on, the
 built index is `<cache>/malware-index/malware-index.json.gz`, with
 `malware-index-meta.json` beside it (dataset SHA, build time, counts, last error). Deleting
 that directory is also safe: the next scan or `bastion serve` rebuilds it.
+
+## User rule packs for Opengrep
+
+When SAST is enabled, bastion also loads your own Opengrep rules from the data
+directory:
+
+```text
+<data-dir>/rules/<pack-name>/*.yaml
+<data-dir>/rules/<pack-name>/*.yml
+```
+
+One subdirectory is one pack, and the directory name is the pack name (lowercase
+letters, digits, `.`, `_` and `-`, starting with a letter or digit). A pack's
+rules run beside the pinned bundled rules; findings they produce carry the pack
+name in `rule_pack`, while `scanner` stays `opengrep`. The pack is provenance
+only: it is not part of the finding fingerprint, so adding or renaming a pack
+does not make an existing finding look new.
+
+Each rule needs `id`, `message`, `severity`, `languages` and a pattern key
+(`pattern`, `patterns`, `pattern-either`, `pattern-regex`, ...). Both the
+`rules:` list form and a single-rule document work. A pack that fails validation
+is skipped with a warning naming the pack and file; the other packs, the bundled
+rules and every other scanner still run. Rule packs are read from disk only:
+they add no network calls.
 
 ## Environment variables
 
