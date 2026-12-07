@@ -254,10 +254,19 @@ func validateCheckFile(namespace string, data []byte) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read METADATA: %w", err)
 	}
-	if metadata == nil || strings.TrimSpace(metadata.ID) == "" {
+	id := ""
+	if metadata != nil {
+		id = strings.TrimSpace(metadata.ID)
+	}
+	if id == "" {
 		return nil, errors.New("has no METADATA with a custom id")
 	}
-	return []string{strings.TrimSpace(metadata.ID)}, nil
+	// Trivy defaults a missing custom.id to "N/A". Such a check would store
+	// "N/A" as a finding's rule id, which no user can act on or look up.
+	if strings.EqualFold(id, "N/A") {
+		return nil, errors.New(`has no METADATA with a custom id ("N/A")`)
+	}
+	return []string{id}, nil
 }
 
 // builtinCheckIDs collects every check id Trivy's embedded policies declare:

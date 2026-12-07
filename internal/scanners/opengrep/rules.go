@@ -242,6 +242,10 @@ func (s *Service) rulePacks() ([]rulePack, []string) {
 				fmt.Sprintf("opengrep: skipping rule pack %q: %s", name, strings.Join(errs, "; ")))
 			continue
 		}
+		if len(pack.ids) == 0 {
+			// A directory with only .rego files belongs to Trivy.
+			continue
+		}
 		for _, id := range pack.ids {
 			claimed[id] = fmt.Sprintf("pack %q", pack.name)
 		}
@@ -289,6 +293,10 @@ func bundledRuleIDs(dir string) map[string]bool {
 // maps a rule id already taken by the bundled rules or an earlier pack to its
 // owner; such rules are dropped with a warning. Only a valid pack returns ids,
 // so a skipped pack never claims an id.
+//
+// A directory with .rego files but no rule file is a Trivy check pack sharing
+// <DataDir>/rules, not an Opengrep pack: it returns an empty pack without an
+// error and rulePacks leaves it out.
 func loadRulePack(name, dir string, claimed map[string]string) (rulePack, []string, []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -297,12 +305,17 @@ func loadRulePack(name, dir string, claimed map[string]string) (rulePack, []stri
 
 	var files []string
 	var problems []string
+	hasRego := false
 	for _, entry := range entries {
 		if entry.IsDir() {
 			// opengrep loads a config directory recursively, and bastion has
 			// only validated the files at the top.
 			problems = append(problems,
 				fmt.Sprintf("%s: subdirectories are not allowed in a rule pack", entry.Name()))
+			continue
+		}
+		if strings.EqualFold(filepath.Ext(entry.Name()), ".rego") {
+			hasRego = true
 			continue
 		}
 		if !isPackRuleFile(entry.Name()) {
@@ -314,6 +327,11 @@ func loadRulePack(name, dir string, claimed map[string]string) (rulePack, []stri
 		return rulePack{}, problems, nil
 	}
 	if len(files) == 0 {
+		if hasRego {
+			// A Trivy Rego pack, not an Opengrep one: leave it to Trivy and
+			// say nothing. Only a directory with neither kind is a mistake.
+			return rulePack{}, nil, nil
+		}
 		return rulePack{}, []string{"no .yaml or .yml rule files"}, nil
 	}
 	sort.Strings(files)

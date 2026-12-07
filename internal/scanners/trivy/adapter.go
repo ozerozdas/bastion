@@ -63,7 +63,18 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, opts scanners
 		}
 	}
 
-	raw, err := s.scan(ctx, ws, opts)
+	// User Rego packs only run on a filesystem or repository workspace: an
+	// image has no local config tree to check. A missing or empty data dir
+	// yields nothing, so the scan is exactly as before.
+	var (
+		packs    []checkPack
+		warnings []string
+	)
+	if ws.Image == "" && ws.Dir != "" {
+		packs, warnings = discoverCheckPacks(opts.DataDir)
+	}
+
+	raw, err := s.scan(ctx, ws, opts, packs)
 	if err != nil {
 		return nil, fmt.Errorf("trivy: scan: %w", err)
 	}
@@ -72,11 +83,15 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, opts scanners
 		Version:      s.Version(),
 		WorkspaceDir: ws.Dir,
 		Raw:          raw,
+		// The namespace→pack map lets Normalize attribute a misconfiguration
+		// to the pack that produced it. It is nil when no pack ran.
+		Data:     packNamespaces(packs),
+		Warnings: warnings,
 	}, nil
 }
 
 // scan dispatches on the workspace: an image has no directory.
-func (s *Scanner) scan(ctx context.Context, ws *sources.Workspace, opts scanners.Options) (json.RawMessage, error) {
+func (s *Scanner) scan(ctx context.Context, ws *sources.Workspace, opts scanners.Options, packs []checkPack) (json.RawMessage, error) {
 	switch {
 	case ws.Image != "" && ws.RegistryAuth != nil:
 		// A registry target carries a short-lived login resolved for this
@@ -92,7 +107,7 @@ func (s *Scanner) scan(ctx context.Context, ws *sources.Workspace, opts scanners
 		}
 		return ScanImage(ctx, ws.Image, opts.CacheDir, host)
 	case ws.Dir != "":
-		return ScanFS(ctx, ws.Dir, opts.CacheDir, opts.SkipDirs)
+		return ScanFS(ctx, ws.Dir, opts.CacheDir, opts.SkipDirs, packs)
 	default:
 		return nil, errors.New("workspace has neither a directory nor an image")
 	}

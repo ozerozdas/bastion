@@ -378,6 +378,37 @@ func TestRulePackDiscoverySkipsInvalidPacks(t *testing.T) {
 	}
 }
 
+// TestRulePackDiscoverySkipsRegoOnlyPack pins the shared <data>/rules
+// directory: a pack of Trivy .rego checks is left to Trivy without a warning,
+// while a directory with neither kind is still reported.
+func TestRulePackDiscoverySkipsRegoOnlyPack(t *testing.T) {
+	root := t.TempDir()
+	regoPack := filepath.Join(root, packsDirName, "trivypack")
+	if err := os.MkdirAll(regoPack, 0o700); err != nil {
+		t.Fatalf("create pack: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(regoPack, "check.rego"), []byte("package user.trivypack\n"), 0o600); err != nil {
+		t.Fatalf("write rego: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, packsDirName, "empty"), 0o700); err != nil {
+		t.Fatalf("create empty pack: %v", err)
+	}
+
+	packs, warnings := New(Config{DataDir: root}).rulePacks()
+	if len(packs) != 0 {
+		t.Fatalf("packs = %+v, want none", packs)
+	}
+	joined := strings.Join(warnings, "\n")
+	if strings.Contains(joined, "trivypack") {
+		t.Fatalf("a .rego-only pack must be skipped silently, warnings = %v", warnings)
+	}
+	for _, want := range []string{`"empty"`, "no .yaml or .yml rule files"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings = %v, want %q", warnings, want)
+		}
+	}
+}
+
 func TestScanAttributesPackResults(t *testing.T) {
 	service := New(Config{DataDir: "testdata"})
 	packs, warnings := service.rulePacks()

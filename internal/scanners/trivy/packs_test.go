@@ -111,6 +111,44 @@ func TestDiscoverCheckPacksWrongPackage(t *testing.T) {
 	)
 }
 
+func TestDiscoverCheckPacksMissingCustomID(t *testing.T) {
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, packsDirName, "noid")
+	// Trivy defaults a missing custom.id to "N/A"; the pack must be rejected
+	// rather than store that as a finding's rule id.
+	body := `# METADATA
+# title: "Test check"
+# description: "A check without a custom id."
+# scope: package
+# custom:
+#   severity: LOW
+#   provider: generic
+#   service: general
+
+package user.noid
+
+deny[res] {
+	res := "test"
+}
+`
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatalf("create pack dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "check.rego"), []byte(body), 0o600); err != nil {
+		t.Fatalf("write check file: %v", err)
+	}
+
+	packs, warnings := discoverCheckPacks(dataDir)
+	if len(packs) != 0 {
+		t.Fatalf("pack without a custom id was accepted: %+v", packs)
+	}
+	requireWarning(t, warnings,
+		`skipping rule pack "noid"`,
+		"check.rego",
+		`has no METADATA with a custom id ("N/A")`,
+	)
+}
+
 func TestDiscoverCheckPacksBuiltinCollision(t *testing.T) {
 	for _, id := range []string{"DS-0004", "AVD-DS-0004"} {
 		t.Run(id, func(t *testing.T) {

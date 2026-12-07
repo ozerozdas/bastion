@@ -52,7 +52,11 @@ var scanMu sync.Mutex
 // skipDirs are directories to leave out, each relative to dir. Trivy receives
 // them as its --skip-dirs patterns (doublestar globs, see skipPatterns), so a
 // plain directory name excludes that subtree while "**/node_modules" works too.
-func ScanFS(ctx context.Context, dir, cacheDir string, skipDirs []string) (out json.RawMessage, err error) {
+//
+// packs are the validated user Rego packs to run beside Trivy's built-in
+// checks. Each becomes a --config-check path, and their shared "user" namespace
+// is selected with --check-namespaces. Image scans take no packs.
+func ScanFS(ctx context.Context, dir, cacheDir string, skipDirs []string, packs []checkPack) (out json.RawMessage, err error) {
 	scanMu.Lock()
 	defer scanMu.Unlock()
 
@@ -71,7 +75,7 @@ func ScanFS(ctx context.Context, dir, cacheDir string, skipDirs []string) (out j
 	if err != nil {
 		return nil, err
 	}
-	opts, err := newOptions(target, scanArgs(cacheDir, skip))
+	opts, err := newOptions(target, scanArgs(cacheDir, skip, packs))
 	if err != nil {
 		return nil, err
 	}
@@ -314,10 +318,21 @@ func newOptions(target string, args []string) (flag.Options, error) {
 // scanArgs is the fixed Trivy CLI surface bastion uses for a filesystem scan.
 // skipDirs are absolute paths under the scan root (see skipPatterns); Trivy's
 // flag is a string slice, so repeating --skip-dirs accumulates.
-func scanArgs(cacheDir string, skipDirs []string) []string {
+//
+// Each pack adds a --config-check directory. Trivy only evaluates the
+// namespaces it is told about, so one --check-namespaces user selects every
+// user pack while the built-in namespaces keep running (the CLI always adds
+// them). No packs keeps the argument list exactly as before.
+func scanArgs(cacheDir string, skipDirs []string, packs []checkPack) []string {
 	args := baseScanArgs(cacheDir)
 	for _, dir := range skipDirs {
 		args = append(args, "--skip-dirs", dir)
+	}
+	for _, pack := range packs {
+		args = append(args, "--config-check", pack.dir)
+	}
+	if len(packs) > 0 {
+		args = append(args, "--check-namespaces", userNamespace)
 	}
 	return args
 }
