@@ -280,19 +280,24 @@ not pin:
 
 | Manager | Lockfile read | Notes |
 |---|---|---|
-| pnpm | `pnpm-lock.yaml` | pnpm 5–7 (`/name/version`) and pnpm 8–10 (`name@version`) keys; a peer suffix is dropped |
-| Yarn | `yarn.lock` | Classic (v1) and Berry (v2+) formats |
+| pnpm | `pnpm-lock.yaml` | pnpm 5–7 (`/name/version`) and pnpm 8–10 (`name@version`) keys; a peer suffix is dropped; aliased and patched keys resolve to the package they install |
+| Yarn | `yarn.lock` | Classic (v1) and Berry (v2+) formats, including indented headers; an entry whose version cannot be read makes the resolution incomplete |
 | bun | `bun.lock` | The text lockfile only; `bun.lockb`, bun's older binary lockfile, is **not parsed** |
 
 A project with a `package.json` and no readable lockfile — including a bun
 project whose only lockfile is `bun.lockb` — resolves as **incomplete**: the
-transitive dependencies are invisible, so a pass is not evidence of clean.
+transitive dependencies are invisible, so a pass is not evidence of clean. A
+lockfile that parses but pins nothing while `package.json` names dependencies is
+treated the same way.
 
 The install commands are each manager's own: `add`, `install`/`i`, and
 `update`/`up`/`upgrade` where it exists. With no subcommand `yarn` and `bun`
 install the project; bare `pnpm` prints help, so there is nothing to check. A
 command that neither installs nor fetches (`pnpm run`, `yarn test`, `bun build`)
-is forwarded without a check.
+is forwarded without a check. A first token that is a `package.json` script name
+(`pnpm dev`, `yarn tsc`, `bun dev`) and, for bun, an existing source file
+(`bun ./index.ts`) also proceed; any other unknown subcommand is **incomplete**,
+because it may fetch and run a package the guard never sees.
 
 **Global installs** never read the project the command happens to run in, because
 a global install has no project. `pnpm add -g`/`--global`, `yarn global add` and
