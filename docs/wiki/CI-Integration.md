@@ -54,6 +54,57 @@ uploaded before the step fails, so findings show up in code scanning either way.
 [`.github/workflows/action-sample.yml`](../../.github/workflows/action-sample.yml) is a
 working example.
 
+## Guard action
+
+The install-time guard ships as a second composite action,
+`ozerozdas/bastion/guard` (source: [`guard/action.yml`](../../guard/action.yml)). It
+runs a package install behind the guard and fails the step (exit `3`) when a requested
+package matches the local malware index:
+
+```yaml
+permissions:
+  contents: read
+
+steps:
+  - uses: actions/checkout@v7
+  - uses: ozerozdas/bastion/guard@v0.7.0
+    with:
+      pm: npm               # npm, pnpm, yarn, bun, npx, bunx, pip, uv, pipx, uvx
+      command: ci           # whitespace-separated arguments for the manager
+      strict: "true"        # default; "false" warns instead of failing closed
+      allow-stale: 168h     # a miss older than this is "could not check"
+      cache: "true"         # cache the built index weekly
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `version` | `v0.7.0` | bastion release to install; the archive is checked against its `checksums.txt` |
+| `pm` | `npm` | Package manager or executor to guard |
+| `command` | `ci` | Whitespace-separated arguments passed to the manager |
+| `strict` | `"true"` | `"false"` downgrades a missing/stale index or an incomplete resolution to a warning; a known malware match still blocks |
+| `allow-stale` | `168h` | How old the cached index may be before a miss counts as unchecked |
+| `cache` | `"true"` | Cache the built malware index between runs, keyed weekly |
+
+The action installs a pinned, checksum-verified bastion, points the job at temporary
+data and cache directories, and writes `{"enabled": true}` to
+`$BASTION_DATA_DIR/malware-index-settings.json`. That is the same consent file the UI
+writes, so the opt-in semantics are unchanged — it enables the index for **that
+temporary data directory only** and touches no setting on the runner or your machine.
+It then caches the index weekly, runs `bastion guard refresh` (bounded at ten
+minutes) so the strict step has an index, and finally runs
+`bastion guard <pm> --strict --allow-stale <dur> <command>`.
+
+`strict: "false"` drops `--strict` and clears `CI` for the guard step: the guard
+treats `CI=true` as fail-closed on its own, so clearing it is what makes the opt-out
+take effect inside GitHub Actions. A package that matches the malware index still
+blocks — the opt-out only downgrades a missing/stale index and an incomplete
+resolution from failure to a warning.
+
+This adds **no new network destination**: `refresh` uses the existing
+`ossf/malicious-packages` snapshot calls listed in [Network Calls](Network-Calls.md).
+See `testdata/guard/ci-smoke` for the benign npm project the repository's own
+`guard-smoke` CI job checks with `strict: "false"`.
+
 ## Manual GitHub Actions example
 
 ```yaml

@@ -120,6 +120,64 @@ jobs:
           name: bastion-sarif
           path: bastion.sarif
 
+  # Smoke test of the install-time guard (#206). It builds the binary from this
+  # checkout rather than installing a release: guard/action.yml's install step
+  # needs a release that ships `guard refresh`, and the CLI steps below are the
+  # same consent file, refresh and guarded invocation the action runs. The
+  # workflow has network access; the refresh downloads the OSSF snapshot (~48 MB)
+  # only when the weekly cache misses. --check keeps npm from running, so the
+  # job installs nothing and stays cheap.
+  guard-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'tools/go.sum') }}
+          restore-keys: go-${{ runner.os }}-
+      # An empty web/dist satisfies the UI embed; the guard does not need it.
+      - run: mkdir -p web/dist && touch web/dist/.gitkeep
+      - run: CGO_ENABLED=0 go build -trimpath -o bin/bastion ./cmd/bastion
+      - id: week
+        run: echo "key=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/bastion-guard/cache/malware-index
+          key: bastion-malware-index-${{ runner.os }}-${{ steps.week.outputs.key }}
+          restore-keys: bastion-malware-index-${{ runner.os }}-
+      - name: Refresh the malware index
+        env:
+          BASTION_DATA_DIR: ${{ runner.temp }}/bastion-guard/data
+          BASTION_CACHE_DIR: ${{ runner.temp }}/bastion-guard/cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$BASTION_DATA_DIR" "$BASTION_CACHE_DIR"
+          printf '{"enabled": true}\n' > "$BASTION_DATA_DIR/malware-index-settings.json"
+          ./bin/bastion guard refresh
+      - name: "Guard a benign install (strict: false)"
+        working-directory: testdata/guard/ci-smoke
+        env:
+          BASTION_DATA_DIR: ${{ runner.temp }}/bastion-guard/data
+          BASTION_CACHE_DIR: ${{ runner.temp }}/bastion-guard/cache
+          # Matches the action's opt-out: CI=true alone makes the guard fail
+          # closed, so strict: false clears the CI default too.
+          CI: "false"
+        run: |
+          set -euo pipefail
+          out="$(../../../bin/bastion guard npm --strict=false --allow-stale 168h --check ci)"
+          printf '%s\n' "$out"
+          case "$out" in
+            *"guard: proceed"*) ;;
+            *) echo "::error::the guard did not proceed on the benign fixture"; exit 1 ;;
+          esac
+
   # Compile-only check of the release targets on master pushes. PRs skip it
   # (it is not a required check and the tag-triggered release builds all six
   # anyway). `go build ./...` over several packages compiles without linking,

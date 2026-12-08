@@ -1,0 +1,129 @@
+name: bastion guard
+description: Run a package install behind bastion's install-time guard, fail-closed on a malware index match.
+author: ozerozdas
+branding:
+  icon: shield
+  color: gray-dark
+
+# The guard reads the local malware index. This action opts the job's temporary
+# data directory in through the same settings file the UI writes, warms the
+# index once, caches it weekly, then runs the package manager behind the guard.
+# It adds no network destination: the only calls are the existing
+# ossf/malicious-packages snapshot fetch (docs/wiki/Network-Calls.md).
+inputs:
+  version:
+    description: bastion release to install. Must ship `bastion guard refresh`; pin it, the archive is checked against the release's checksums.txt.
+    default: v0.7.0
+  pm:
+    description: Package manager or executor to guard (npm, pnpm, yarn, bun, npx, bunx, pip, uv, pipx or uvx).
+    default: npm
+  command:
+    description: Whitespace-separated arguments passed to the package manager (for example `ci`, or `install -r requirements.txt`).
+    default: ci
+  strict:
+    description: '"true" fails closed on a missing or stale index and on an incomplete resolution; "false" warns and proceeds instead. A known malware match blocks either way.'
+    default: "true"
+  allow-stale:
+    description: How old the cached index may be before a miss counts as unchecked.
+    default: 168h
+  cache:
+    description: Cache the built malware index between runs (weekly key).
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install bastion
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64) target=linux_amd64 ;;
+          Linux-ARM64) target=linux_arm64 ;;
+          macOS-X64) target=darwin_amd64 ;;
+          macOS-ARM64) target=darwin_arm64 ;;
+          *) echo "::error::unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        archive="bastion_${VERSION#v}_${target}.tar.gz"
+        base="https://github.com/ozerozdas/bastion/releases/download/${VERSION}"
+        dir="${RUNNER_TEMP}/bastion-${VERSION}"
+        mkdir -p "$dir"
+        cd "$dir"
+        curl -fsSLO "${base}/${archive}"
+        curl -fsSLO "${base}/checksums.txt"
+        grep " ${archive}\$" checksums.txt > archive.sha256
+        if command -v sha256sum >/dev/null; then sha256sum -c archive.sha256; else shasum -a 256 -c archive.sha256; fi
+        tar -xzf "$archive" bastion
+        echo "$dir" >> "$GITHUB_PATH"
+
+    # Headless consent: the same malware-index-settings.json the web UI writes.
+    # It applies to this job's temporary data directory only; no bastion setting
+    # on the runner or the caller's machine is read or changed.
+    - name: Enable the local malware index
+      shell: bash
+      run: |
+        set -euo pipefail
+        data="${RUNNER_TEMP}/bastion-guard/data"
+        cache="${RUNNER_TEMP}/bastion-guard/cache"
+        mkdir -p "$data" "$cache"
+        printf '{"enabled": true}\n' > "$data/malware-index-settings.json"
+        {
+          echo "BASTION_DATA_DIR=$data"
+          echo "BASTION_CACHE_DIR=$cache"
+        } >> "$GITHUB_ENV"
+
+    - id: week
+      if: inputs.cache == 'true'
+      shell: bash
+      run: echo "key=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+    # Mirrors the trivy cache in the scan action: a weekly key with a bare
+    # restore-key, so a cold week still reuses the previous snapshot.
+    - if: inputs.cache == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/bastion-guard/cache/malware-index
+        key: bastion-malware-index-${{ runner.os }}-${{ steps.week.outputs.key }}
+        restore-keys: bastion-malware-index-${{ runner.os }}-
+
+    # Builds the index before the strict step: a cold cache in strict mode would
+    # otherwise report "could not check" and fail the install. Bounded at ten
+    # minutes and skipped when the cached index was checked in the last day.
+    - name: Refresh the malware index
+      shell: bash
+      run: bastion guard refresh
+
+    - name: Guard the install
+      shell: bash
+      env:
+        PM: ${{ inputs.pm }}
+        COMMAND: ${{ inputs.command }}
+        STRICT: ${{ inputs.strict }}
+        ALLOW_STALE: ${{ inputs.allow-stale }}
+        # The guard fails closed when it sees CI=true, independently of
+        # --strict. Dropping --strict alone would not opt out inside GitHub
+        # Actions, so "false" also clears the CI default for this invocation.
+        # A known malware match still blocks either way.
+        CI: ${{ inputs.strict != 'false' }}
+      run: |
+        set -euo pipefail
+        args=(guard "$PM")
+        case "$STRICT" in
+          true) args+=(--strict) ;;
+          false) ;;
+          *) echo "::error::strict must be \"true\" or \"false\", got \"$STRICT\""; exit 1 ;;
+        esac
+        args+=(--allow-stale "$ALLOW_STALE")
+        read -r -a command <<< "$COMMAND"
+        args+=("${command[@]}")
+        # The guard flags come before the package manager command; everything
+        # after it is forwarded to the manager unchanged.
+        code=0
+        bastion "${args[@]}" || code=$?
+        if [ "$code" -eq 3 ]; then
+          echo "::error::bastion guard blocked the install (exit 3): a requested package matches the local malware index. Review the verdict above; a known match blocks even with strict: \"false\"."
+          exit 3
+        fi
+        exit "$code"

@@ -34,7 +34,11 @@ it on: Trivy runs with `--disable-telemetry --skip-version-check`, scans query
 The install-time guard (`bastion guard`) adds no destination to this list: it reads
 only local files and the local index cache. `bastion guard inventory` makes no network
 call at all; the guard reuses the `ossf/malicious-packages` index calls above and never
-downloads from a shim invocation.
+downloads from a shim invocation. `bastion guard refresh` — the command the GitHub
+guard action runs before its strict step — makes exactly those two calls, and only
+after the index is enabled; it never turns the opt-in on itself. The action writes the
+same `malware-index-settings.json` consent file the UI writes into the job's temporary
+data directory, then warms the cached index it reuses for the install.
 
 The Opengrep rule set is licensed LGPL-2.1 with the Commons Clause. Bastion does
 not vendor it: it is downloaded at runtime, only after you opt in, into the cache

@@ -64,6 +64,10 @@ bastion scan --path . --format table
 bastion scan --path . --no-store --format sarif --fail-on critical > bastion.sarif
 ```
 
+Installing dependencies in CI? The `guard` action runs the package manager behind the
+install-time guard and fails closed on a malware-index match (`strict: "false"` opts
+out). See [CI Integration](docs/wiki/CI-Integration.md#guard-action).
+
 Stuck? `bastion doctor` prints paths, versions and health checks.
 
 ## Learn more
