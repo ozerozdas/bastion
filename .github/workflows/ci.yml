@@ -156,6 +156,8 @@ jobs:
         env:
           BASTION_DATA_DIR: ${{ runner.temp }}/bastion-guard/data
           BASTION_CACHE_DIR: ${{ runner.temp }}/bastion-guard/cache
+          # Rate limit only: shared runners hit GitHub's anonymous API limit.
+          BASTION_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$BASTION_DATA_DIR" "$BASTION_CACHE_DIR"

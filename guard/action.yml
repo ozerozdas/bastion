@@ -11,6 +11,9 @@ branding:
 # It adds no network destination: the only calls are the existing
 # ossf/malicious-packages snapshot fetch (docs/wiki/Network-Calls.md).
 inputs:
+  github-token:
+    description: Token for the malware index's one GitHub API commit lookup (rate limit only; the archive download is anonymous). Defaults to the workflow token; set to "" to stay anonymous.
+    default: ${{ github.token }}
   version:
     description: bastion release to install. Must be v0.7.0 or newer, the first release that ships `bastion guard refresh`; pin it, the archive is checked against the release's checksums.txt.
     default: v0.7.0
@@ -95,8 +98,12 @@ runs:
     # Builds the index before the strict step: a cold cache in strict mode would
     # otherwise report "could not check" and fail the install. Bounded at ten
     # minutes and skipped when the cached index was checked in the last day.
+    # The workflow's own token only raises the GitHub API rate limit for the
+    # one commit lookup; shared runners hit the anonymous limit otherwise.
     - name: Refresh the malware index
       shell: bash
+      env:
+        BASTION_GITHUB_TOKEN: ${{ inputs.github-token }}
       run: bastion guard refresh
 
     - name: Guard the install
