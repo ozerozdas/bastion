@@ -84,6 +84,7 @@ steps:
 | `strict` | `"true"` | `"false"` passes `--strict=false`, downgrading a missing/stale index or an incomplete resolution to a warning; a known malware match still blocks |
 | `allow-stale` | `168h` | How old the cached index may be before a miss counts as unchecked |
 | `cache` | `"true"` | Cache the built malware index between runs, keyed weekly |
+| `github-token` | the workflow token | Sent only to the index's one GitHub API commit lookup, to avoid shared-runner rate limits; `""` keeps the lookup anonymous |
 
 The action installs a pinned, checksum-verified bastion, points the job at temporary
 data and cache directories, and writes `{"enabled": true}` to

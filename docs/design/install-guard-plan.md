@@ -6,7 +6,18 @@
   file is local and gitignored, per `.handoff/PLAN.md`). If a committed plan is wanted, the
   natural home is `docs/design/` beside `install-guard.md` — flag that to the human before
   committing anything.
-- **Status:** plan for review by Özer before any code.
+- **Status:** implemented in v0.7; M4 documents it.
+
+## Status
+
+| Milestone | PR | State |
+|---|---|---|
+| M0 — read-only inventory | #246 | merged |
+| M1 — npm shim | #247 | merged |
+| M2 — pnpm, yarn, bun, npx, bunx | #248 | merged |
+| M2 — pip, uv, pipx, uvx | #249 | merged |
+| M3 — CI action and `guard refresh` | #250 | merged |
+| M4 — docs | this PR (`docs/206-m4-guard-docs`) | in review |
 
 ## 1. Scope and non-goals
 

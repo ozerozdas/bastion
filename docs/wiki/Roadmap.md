@@ -71,7 +71,8 @@ Less noise and more coverage for one developer.
 - Opt-in full git-history secret scanning
 - Verify a fix: rescan the upgrade PR branch and show what it closed
 - MCP recipes for common agent workflows
-- Spike: JS/TS reachability; design: an install-time guard against malicious packages
+- Spike: JS/TS reachability; install-time guard: `bastion guard` shims npm, pnpm, yarn,
+  bun, npx, bunx, pip, uv, pipx and uvx, plus a guard GitHub Action
 
 ## v0.8 — Team without a server
 
