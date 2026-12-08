@@ -12,7 +12,7 @@ branding:
 # ossf/malicious-packages snapshot fetch (docs/wiki/Network-Calls.md).
 inputs:
   version:
-    description: bastion release to install. Must ship `bastion guard refresh`; pin it, the archive is checked against the release's checksums.txt.
+    description: bastion release to install. Must be v0.7.0 or newer, the first release that ships `bastion guard refresh`; pin it, the archive is checked against the release's checksums.txt.
     default: v0.7.0
   pm:
     description: Package manager or executor to guard (npm, pnpm, yarn, bun, npx, bunx, pip, uv, pipx or uvx).
@@ -39,6 +39,10 @@ runs:
         VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+        if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::version must be a release tag such as v0.7.0, got \"$VERSION\""
+          exit 1
+        fi
         case "${RUNNER_OS}-${RUNNER_ARCH}" in
           Linux-X64) target=linux_amd64 ;;
           Linux-ARM64) target=linux_arm64 ;;
@@ -102,22 +106,29 @@ runs:
         COMMAND: ${{ inputs.command }}
         STRICT: ${{ inputs.strict }}
         ALLOW_STALE: ${{ inputs.allow-stale }}
-        # The guard fails closed when it sees CI=true, independently of
-        # --strict. Dropping --strict alone would not opt out inside GitHub
-        # Actions, so "false" also clears the CI default for this invocation.
-        # A known malware match still blocks either way.
-        CI: ${{ inputs.strict != 'false' }}
       run: |
         set -euo pipefail
         args=(guard "$PM")
         case "$STRICT" in
           true) args+=(--strict) ;;
-          false) ;;
+          # An explicit --strict=false overrides the CI default the guard
+          # reads from the environment. The environment is left alone, so the
+          # package manager still sees CI=true and its CI lockfile defaults.
+          false) args+=(--strict=false) ;;
           *) echo "::error::strict must be \"true\" or \"false\", got \"$STRICT\""; exit 1 ;;
         esac
         args+=(--allow-stale "$ALLOW_STALE")
         read -r -a command <<< "$COMMAND"
-        args+=("${command[@]}")
+        # A command whose first token is a flag is a caller mistake: the guard
+        # would read it as one of its own flags (for example --no-guard).
+        if [ "${#command[@]}" -gt 0 ] && [ "${command[0]#-}" != "${command[0]}" ]; then
+          echo "::error::command must start with a package manager command, not \"${command[0]}\"; set the guard's options through the action inputs"
+          exit 1
+        fi
+        # -- ends the guard's flags, so a later command argument that starts
+        # with "-" reaches the manager unchanged. The array form is safe for an
+        # empty command under set -u on bash 3.2.
+        args+=(-- ${command[@]+"${command[@]}"})
         # The guard flags come before the package manager command; everything
         # after it is forwarded to the manager unchanged.
         code=0

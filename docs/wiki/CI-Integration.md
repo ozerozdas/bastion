@@ -78,7 +78,7 @@ steps:
 
 | Input | Default | Meaning |
 |---|---|---|
-| `version` | `v0.7.0` | bastion release to install; the archive is checked against its `checksums.txt` |
+| `version` | `v0.7.0` | bastion release to install (v0.7.0 or newer: the guard needs `bastion guard refresh`); the archive is checked against its `checksums.txt` |
 | `pm` | `npm` | Package manager or executor to guard |
 | `command` | `ci` | Whitespace-separated arguments passed to the manager; must not start with `-` |
 | `strict` | `"true"` | `"false"` passes `--strict=false`, downgrading a missing/stale index or an incomplete resolution to a warning; a known malware match still blocks |
