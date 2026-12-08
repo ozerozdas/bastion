@@ -13,7 +13,7 @@ Each phase ends with a tagged release. Every item below is a GitHub issue under 
 | 3 | v0.4 | Actionable output | Done (v0.4.0) |
 | 4 | v0.5 | AI & automation | Done (v0.5.0) |
 | 5 | v0.6 | Continuous visibility | Done (v0.6.0) |
-| 6 | v0.7 | Individual depth | [Planned](https://github.com/ozerozdas/bastion/milestone/10) |
+| 6 | v0.7 | Individual depth | Done (v0.7.0) |
 | 7 | v0.8 | Team without a server | [Planned](https://github.com/ozerozdas/bastion/milestone/11) |
 | 8 | v0.9 | Scope expansion | [Planned](https://github.com/ozerozdas/bastion/milestone/12) |
 | — | later | Backlog | [Ideas](https://github.com/ozerozdas/bastion/milestone/6) |
@@ -68,11 +68,13 @@ Less noise and more coverage for one developer.
 - OSSF malicious-packages feed as a second malware source (opt-in)
 - `bastion report`: coverage, findings, decisions and policy in one snapshot
 - Your own rule packs for Opengrep and IaC checks
-- Opt-in full git-history secret scanning
 - Verify a fix: rescan the upgrade PR branch and show what it closed
 - MCP recipes for common agent workflows
 - Spike: JS/TS reachability; install-time guard: `bastion guard` shims npm, pnpm, yarn,
   bun, npx, bunx, pip, uv, pipx and uvx, plus a guard GitHub Action
+
+Full git-history secret scanning moved to the backlog
+([#57](https://github.com/ozerozdas/bastion/issues/57)).
 
 ## v0.8 — Team without a server
 
