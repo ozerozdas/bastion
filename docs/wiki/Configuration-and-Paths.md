@@ -123,7 +123,7 @@ and review them before you do.
 |---|---|
 | `BASTION_DATA_DIR` | Data directory |
 | `BASTION_CACHE_DIR` | Cache directory |
-| `BASTION_GITHUB_TOKEN` | Read-only GitHub token for headless use, when no keyring / saved connection is available |
+| `BASTION_GITHUB_TOKEN` | Read-only GitHub token for headless use, when no keyring / saved connection is available; it also authenticates the malware index's one commit lookup (rate limit only) |
 | `BASTION_HMAC_KEY` | Base64 32-byte key for secret HMACs; overrides the keyring key (needed in CI) |
 
 ## Credentials

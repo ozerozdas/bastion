@@ -33,6 +33,8 @@ CLI and no Docker requirement. Nothing leaves the machine except the
 - **Exports** JSON, table, SARIF and CycloneDX SBOM; fails CI builds with `--fail-on`.
 - **Automates**: scheduled scans, Slack / email notifications, a GitHub Action, an
   [MCP server](docs/wiki/MCP-Server.md) for AI agents and an optional local LLM to explain findings.
+- **Guards** package installs: `bastion guard` checks what a package manager is about to
+  install against the local malware index and blocks a known match before it runs.
 - **Stays local**: loopback-only server, credentials in the OS keyring, no telemetry.
 
 ## Install
@@ -64,11 +66,40 @@ bastion scan --path . --format table
 bastion scan --path . --no-store --format sarif --fail-on critical > bastion.sarif
 ```
 
-Installing dependencies in CI? The `guard` action runs the package manager behind the
-install-time guard and fails closed on a malware-index match (`strict: "false"` opts
-out). See [CI Integration](docs/wiki/CI-Integration.md#guard-action).
-
 Stuck? `bastion doctor` prints paths, versions and health checks.
+
+## Install-time guard
+
+`bastion guard <pm> …` runs a package manager behind a read-only check: it reads what the
+command would install (the arguments, the project manifest and lockfile, install hooks and
+a project `.npmrc`) and matches every package — plus the VS Code extensions and MCP servers
+already on the machine — against the local malware index. It covers npm, pnpm, yarn, bun,
+npx, bunx, pip, uv, pipx and uvx.
+
+```sh
+bastion guard npm install left-pad@1.0.0   # check, then exec npm with the same arguments
+bastion guard inventory                    # extensions and MCP servers, each with its match
+```
+
+A known match always blocks: the guard exits `3` before the manager runs. Without a match,
+the interactive default warns and proceeds when the index is missing or stale, or when the
+resolution is incomplete; `--strict` or `CI` fails closed instead, and an explicit
+`--strict=false` opts out of the CI default for one invocation. It adds **no network
+destination**: it reuses the opt-in local malware index, so no package name leaves the
+machine.
+
+In CI the `guard` action warms that index and runs the install fail-closed:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: ozerozdas/bastion/guard@v0.7.0
+  with:
+    pm: npm
+    command: ci
+```
+
+See the [CLI Reference](docs/wiki/CLI-Reference.md#bastion-guard-npm) for every manager and
+flag, and [CI Integration](docs/wiki/CI-Integration.md#guard-action) for the action.
 
 ## Learn more
 

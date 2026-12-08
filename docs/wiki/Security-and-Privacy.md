@@ -29,6 +29,12 @@ when a scan needs it. Request URLs are never logged (private-repo redirects carr
 is disabled by `BASTION_NO_UPDATE_CHECK=1`, in CI, and in `dev` builds, whatever the stored
 choice.
 
+The install-time guard (`bastion guard`) adds no destination: it reads local files and the
+cached index, and a shim invocation never waits on the network — at most it starts the
+same daily-budgeted background refresh, which never blocks the install. `bastion guard
+refresh` — the command the guard GitHub Action runs before its strict step — makes exactly
+the two `ossf/malicious-packages` snapshot calls above, only once the index is enabled.
+
 ## The local server
 
 | Protection | What it does |

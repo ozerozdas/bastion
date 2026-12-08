@@ -283,8 +283,9 @@ error (including npm not being found on `PATH`), and `3` a guard block.
 
 The guard is best-effort: it only sees installs that go through it. Direct
 `npm install`, installs triggered by an editor, and `npx` spawned by a build
-script bypass it. The same protection in CI is the GitHub Action milestone, which
-builds on this command.
+script bypass it. The same protection in CI is the
+[`ozerozdas/bastion/guard` action](CI-Integration.md#guard-action), which runs this
+command fail-closed and warms the index first.
 
 ## `bastion guard pnpm`, `yarn`, `bun`, `npx` and `bunx`
 
