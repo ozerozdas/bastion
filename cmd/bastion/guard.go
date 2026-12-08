@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,6 +35,7 @@ func newGuardCmd(opts *rootOptions) *cobra.Command {
 			"network call of its own and never executes what it reads.",
 	}
 	cmd.AddCommand(newGuardInventoryCmd(opts))
+	cmd.AddCommand(newGuardRefreshCmd(opts))
 	for _, pm := range guardManagers {
 		cmd.AddCommand(newGuardPMCmd(opts, pm))
 	}
@@ -85,6 +87,151 @@ func newGuardInventoryCmd(opts *rootOptions) *cobra.Command {
 	cmd.Flags().StringVar(&extensionsRoot, "extensions-root", "",
 		"read one extensions directory, labelled \"custom\" (default: VS Code, Cursor, Windsurf and VSCodium under <home>)")
 	return cmd
+}
+
+// guardRefreshTimeout bounds a foreground index build. It matches the malware
+// service's own download bound, so a refresh can never outlive one download.
+const guardRefreshTimeout = 10 * time.Minute
+
+// guardRefreshDeps is everything `guard refresh` needs. Tests point it at an
+// httptest snapshot server and a fixture data dir instead of GitHub.
+type guardRefreshDeps struct {
+	service      *malwaredb.Service
+	settingsPath string
+	timeout      time.Duration
+}
+
+// newGuardRefreshCmd downloads and rebuilds the local malware index in the
+// foreground, so CI can warm the cache before a strict guard invocation. It
+// honours the stored opt-in setting and never enables the index itself.
+func newGuardRefreshCmd(opts *rootOptions) *cobra.Command {
+	var format string
+
+	cmd := &cobra.Command{
+		Use:   "refresh",
+		Short: "Download and rebuild the local malware index now",
+		Long: "Check the OSSF malicious-packages snapshot and, when it changed, download\n" +
+			"and rebuild the local index. The index must already be enabled: refresh\n" +
+			"reads the same opt-in setting as the UI and never turns it on. It is the\n" +
+			"step a CI job runs before a strict guard invocation, so the guard has a\n" +
+			"cache to match against instead of failing closed on a cold runner.\n\n" +
+			"The download is the existing snapshot fetch ADR-008 documents: the dataset\n" +
+			"commit lookup and, only when it moved, the archive. No package name leaves\n" +
+			"the machine. A refresh inside the daily budget reuses the cached index and\n" +
+			"reports it unchanged.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if format != guard.FormatTable && format != guard.FormatJSON {
+				return fmt.Errorf("guard refresh: unknown format %q (want json or table)", format)
+			}
+			depsFn := newGuardRefreshDeps
+			if opts.guardRefreshDeps != nil {
+				depsFn = opts.guardRefreshDeps
+			}
+			deps, err := depsFn(opts)
+			if err != nil {
+				return err
+			}
+			report, err := runGuardRefresh(cmd.Context(), deps)
+			if err != nil {
+				return err
+			}
+			if format == guard.FormatJSON {
+				return writeGuardRefreshJSON(cmd.OutOrStdout(), report)
+			}
+			return writeGuardRefreshText(cmd.OutOrStdout(), report)
+		},
+	}
+
+	cmd.Flags().StringVar(&format, "format", guard.FormatTable, "output format: table or json")
+	return cmd
+}
+
+// newGuardRefreshDeps wires the malware-index service with the resolved paths.
+// It performs no I/O beyond the service reading the stored setting.
+func newGuardRefreshDeps(opts *rootOptions) (guardRefreshDeps, error) {
+	return guardRefreshDeps{
+		service:      newMalwareIndexService(opts.paths),
+		settingsPath: filepath.Join(opts.paths.DataDir, malwareIndexSettingsFile),
+		timeout:      guardRefreshTimeout,
+	}, nil
+}
+
+// malwareIndexSettingsFile is the consent file the UI writes. The guard reads
+// it and the GitHub Action writes it; naming it in the error is how a headless
+// user enables the index without the UI.
+const malwareIndexSettingsFile = "malware-index-settings.json"
+
+// guardRefreshReport is `bastion guard refresh`'s output: the cached index the
+// guard will now match against, and whether this run rebuilt it.
+type guardRefreshReport struct {
+	SHA         string `json:"sha"`
+	BuiltAt     string `json:"built_at"`
+	Count       int    `json:"count"`
+	Packages    int    `json:"packages"`
+	Unevaluable int    `json:"unevaluable"`
+	Updated     bool   `json:"updated"`
+}
+
+// runGuardRefresh performs one foreground refresh. It refuses an index that is
+// not enabled rather than quietly doing nothing, so a CI job cannot believe it
+// warmed a cache it never downloaded.
+func runGuardRefresh(ctx context.Context, deps guardRefreshDeps) (guardRefreshReport, error) {
+	if deps.service == nil {
+		return guardRefreshReport{}, errors.New("guard refresh: malware index service is not configured")
+	}
+	if !deps.service.Enabled() {
+		return guardRefreshReport{}, fmt.Errorf(
+			"guard refresh: the local malware index is off; enable it in the web UI (Settings → Malware index) "+
+				"or write {\"enabled\": true} to %s", deps.settingsPath)
+	}
+
+	timeout := deps.timeout
+	if timeout <= 0 {
+		timeout = guardRefreshTimeout
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	before := deps.service.Snapshot()
+	if err := deps.service.Refresh(refreshCtx); err != nil {
+		return guardRefreshReport{}, fmt.Errorf("guard refresh: %w", err)
+	}
+	after := deps.service.Snapshot()
+	if after.BuiltAt.IsZero() {
+		return guardRefreshReport{}, errors.New("guard refresh: refresh finished without an index")
+	}
+	return guardRefreshReport{
+		SHA:         after.SHA,
+		BuiltAt:     after.BuiltAt.UTC().Format(time.RFC3339),
+		Count:       after.Count,
+		Packages:    after.Packages,
+		Unevaluable: after.Unevaluable,
+		Updated:     after.SHA != before.SHA || !after.BuiltAt.Equal(before.BuiltAt),
+	}, nil
+}
+
+// writeGuardRefreshJSON prints the refreshed index as indented JSON.
+func writeGuardRefreshJSON(w io.Writer, report guardRefreshReport) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(report); err != nil {
+		return fmt.Errorf("write guard refresh: %w", err)
+	}
+	return nil
+}
+
+// writeGuardRefreshText prints one line a CI log can grep.
+func writeGuardRefreshText(w io.Writer, report guardRefreshReport) error {
+	state := "up to date"
+	if report.Updated {
+		state = "updated"
+	}
+	if _, err := fmt.Fprintf(w, "malware index: %s %s, built %s, %d advisories over %d package names\n",
+		state, report.SHA, report.BuiltAt, report.Count, report.Packages); err != nil {
+		return fmt.Errorf("write guard refresh: %w", err)
+	}
+	return nil
 }
 
 // newGuardPMCmd runs one package manager or executor behind the guard. The

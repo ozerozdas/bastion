@@ -9,6 +9,7 @@ bastion scan    --path DIR | --repo owner/name[@ref]
 bastion report  [--format md|html|json] [--asset ID]
 bastion doctor  [--json]
 bastion guard inventory [--format json|table] [--extensions-root DIR]
+bastion guard refresh [--format table|json]
 bastion guard npm [--strict] [--allow-stale DUR] [--offline] [--no-guard]
                   [--check] [--format table|json] <npm args…>
 bastion guard pnpm|yarn|bun|npx|bunx
@@ -164,6 +165,29 @@ the JSON): an entry that did not match is then reported as `stale` instead of
 **no network call** and never builds the index; turn the local malware index on in
 the UI to match entries. Exit code `0` is a completed report, `1` an error; code `3`
 is a guard block, described under `bastion guard npm`.
+
+## `bastion guard refresh`
+
+Downloads and rebuilds the local malware index in the foreground. It is the step a
+CI job runs before a strict guard invocation, so a cold runner has an index to match
+against instead of failing closed on "could not check".
+
+The index is opt-in and `refresh` never turns it on: it exits `1` unless
+`malware-index-settings.json` says `{"enabled": true}` — the same file the web UI
+writes when you turn the local malware index on. In a headless job, write that file
+into the job's data directory. It makes the two documented snapshot requests ([Network
+Calls](Network-Calls.md)): the dataset commit lookup and, only when it moved, the
+archive (~48 MB), bounded at ten minutes. Inside the daily budget it reuses the cached
+index and reports it unchanged.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--format` | `table` | `table` or `json` |
+
+The table prints one line: `malware index: updated <sha>, built <time>, N advisories
+over M package names`. The JSON report carries `sha`, `built_at`, `count`, `packages`,
+`unevaluable` and `updated`. Exit `0` is a refreshed or reused index, `1` an error —
+including the index being off or the download failing.
 
 ## `bastion guard npm`
 
