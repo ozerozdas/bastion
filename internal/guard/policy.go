@@ -28,6 +28,9 @@ type PolicyInput struct {
 	Strict bool
 	// CI is the CI default, which fails closed like Strict.
 	CI bool
+	// NoStrict is an explicit --strict=false. It overrides the CI default,
+	// but never a malware match.
+	NoStrict bool
 	// NoGuard is the escape hatch: it proceeds without checking.
 	NoGuard bool
 }
@@ -72,7 +75,7 @@ func Decide(in PolicyInput) Verdict {
 		}
 		return verdict
 	}
-	strict := in.Strict || in.CI
+	strict := in.Strict || (in.CI && !in.NoStrict)
 	if in.Incomplete {
 		if strict {
 			verdict.Blocked = true

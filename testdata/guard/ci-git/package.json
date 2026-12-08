@@ -1,0 +1,9 @@
+{
+  "name": "bastion-guard-smoke-git",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Negative fixture for the guard CI smoke job: a git dependency is not a registry package, so a strict resolution is incomplete.",
+  "dependencies": {
+    "left-pad": "git+https://github.com/stevemao/left-pad.git#1.3.0"
+  }
+}

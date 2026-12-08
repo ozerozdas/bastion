@@ -260,6 +260,7 @@ func TestParseGuardShimArgs(t *testing.T) {
 		name          string
 		args          []string
 		wantStrict    bool
+		wantNoStrict  bool
 		wantOffline   bool
 		wantNoGuard   bool
 		wantCheck     bool
@@ -287,9 +288,26 @@ func TestParseGuardShimArgs(t *testing.T) {
 		{
 			name:          "inline values",
 			args:          []string{"--allow-stale=2h", "--format=json", "--strict=false", "ci"},
+			wantNoStrict:  true,
 			wantStale:     2 * time.Hour,
 			wantFormat:    "json",
 			wantForwarded: []string{"ci"},
+		},
+		{
+			name:          "an explicit --strict=false is the CI opt-out",
+			args:          []string{"--strict=false", "ci"},
+			wantNoStrict:  true,
+			wantStale:     guard.DefaultStaleAfter,
+			wantFormat:    "table",
+			wantForwarded: []string{"ci"},
+		},
+		{
+			name:          "a bare -- ends the guard flags and is not forwarded",
+			args:          []string{"--strict", "--", "--no-guard"},
+			wantStrict:    true,
+			wantStale:     guard.DefaultStaleAfter,
+			wantFormat:    "table",
+			wantForwarded: []string{"--no-guard"},
 		},
 		{
 			name:          "offline is forwarded to npm as well",
@@ -339,11 +357,12 @@ func TestParseGuardShimArgs(t *testing.T) {
 			if help != tc.wantHelp {
 				t.Fatalf("help = %v, want %v", help, tc.wantHelp)
 			}
-			if opts.strict != tc.wantStrict || opts.offline != tc.wantOffline ||
+			if opts.strict != tc.wantStrict || opts.noStrict != tc.wantNoStrict ||
+				opts.offline != tc.wantOffline ||
 				opts.noGuard != tc.wantNoGuard || opts.check != tc.wantCheck ||
 				opts.staleAfter != tc.wantStale || opts.format != tc.wantFormat {
-				t.Fatalf("opts = %+v, want strict=%v offline=%v no-guard=%v check=%v stale=%v format=%s",
-					opts, tc.wantStrict, tc.wantOffline, tc.wantNoGuard, tc.wantCheck, tc.wantStale, tc.wantFormat)
+				t.Fatalf("opts = %+v, want strict=%v no-strict=%v offline=%v no-guard=%v check=%v stale=%v format=%s",
+					opts, tc.wantStrict, tc.wantNoStrict, tc.wantOffline, tc.wantNoGuard, tc.wantCheck, tc.wantStale, tc.wantFormat)
 			}
 			if strings.Join(forwarded, "\x00") != strings.Join(tc.wantForwarded, "\x00") {
 				t.Fatalf("forwarded = %v, want %v", forwarded, tc.wantForwarded)
@@ -653,6 +672,37 @@ func TestGuardNPMAppliesGlobalFlagsInBothPositions(t *testing.T) {
 				t.Fatalf("npm args = %v, want %v without bastion's flags", got, want)
 			}
 		})
+	}
+}
+
+// TestGuardNPMDoubleDashIsNotForwarded: a bare -- ends the guard's flags and
+// is dropped, so the manager never sees a -- the caller used to separate them.
+func TestGuardNPMDoubleDashIsNotForwarded(t *testing.T) {
+	execer := &fakeGuardExecer{}
+	opts := &rootOptions{guardNPMDeps: func(_ *rootOptions, shim guardShimOptions) (guardNPMDeps, error) {
+		if !shim.strict {
+			t.Error("--strict before -- was not applied")
+		}
+		deps := guardNPMFixtureDeps(t)
+		deps.cwd = "../../testdata/guard/ci-smoke"
+		deps.execer = execer
+		return deps, nil
+	}}
+	args := []string{"guard", "npm", "--strict", "--", "ci", "--no-guard", "--save-dev"}
+	cmd := newRootCmdWithOptions(opts)
+	cmd.SetArgs(args)
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if len(execer.calls) != 1 {
+		t.Fatalf("exec calls = %+v, want one", execer.calls)
+	}
+	want := []string{"ci", "--no-guard", "--save-dev"}
+	if strings.Join(execer.calls[0].args, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("npm args = %v, want %v", execer.calls[0].args, want)
 	}
 }
 

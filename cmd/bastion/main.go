@@ -61,6 +61,11 @@ type rootOptions struct {
 	// npm-only form of guardPMDeps. A nil value falls back to guardPMDeps or,
 	// when that is nil too, to newGuardPMDeps.
 	guardNPMDeps func(*rootOptions, guardShimOptions) (guardNPMDeps, error)
+
+	// guardRefreshDeps overrides `guard refresh`'s service wiring in tests, so
+	// the refresh is exercised against an httptest snapshot server instead of
+	// GitHub. A nil value uses newGuardRefreshDeps.
+	guardRefreshDeps func(*rootOptions) (guardRefreshDeps, error)
 }
 
 func newRootCmd() *cobra.Command {

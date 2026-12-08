@@ -12,7 +12,7 @@ it on: Trivy runs with `--disable-telemetry --skip-version-check`, scans query
 | `api.osv.dev` | Every scan whose package inventory is non-empty, while the online lookup is on (the default) | `POST /v1/querybatch` and `GET /v1/vulns/{id}` for the advisories it reports. Sends package name, version and ecosystem only, with `User-Agent: bastion/<version>` |
 | `api.github.com` | Only on user action: test connection, discover repos, add asset, scan, confirm **Open PR** on a fix plan step, or **Verify** its pull request (branch head lookup and tarball only)  | `GET /user`, `GET /user/repos`, `GET /repos/{owner}/{repo}`, `GET /repos/{owner}/{repo}/commits/{branch}`, `GET /repos/{owner}/{repo}/tarball/{sha}`, and for a confirmed pull request `GET /repos/{owner}/{repo}/git/ref/heads/{branch}`, `GET /repos/{owner}/{repo}/pulls`, `GET /repos/{owner}/{repo}/contents/{path}`, `POST /repos/{owner}/{repo}/git/refs`, `PUT /repos/{owner}/{repo}/contents/{path}` (one manifest file) and `POST /repos/{owner}/{repo}/pulls`. Nothing is written without the confirmation dialog |
 | `codeload.github.com` | Redirect target of a repository tarball call, or the malware snapshot download below | The repository archive itself |
-| `api.github.com` (`/repos/ossf/malicious-packages/commits/main`) | At most once a day, only after you turn the local malware index on in the UI | Resolves the dataset snapshot commit with `Accept: application/vnd.github.sha`. Sends your IP and `User-Agent: bastion/<version>`; the archive is fetched only when the SHA changed |
+| `api.github.com` (`/repos/ossf/malicious-packages/commits/main`) | At most once a day, only after you turn the local malware index on in the UI | Resolves the dataset snapshot commit with `Accept: application/vnd.github.sha`. Sends your IP and `User-Agent: bastion/<version>`, plus `Authorization: Bearer` with `BASTION_GITHUB_TOKEN` when that variable is set (rate limit only; the guard action passes the workflow token). The archive is fetched only when the SHA changed and never carries the token |
 | `codeload.github.com` (`/ossf/malicious-packages/tar.gz/<sha>`) | Same moment, only when the SHA changed | The snapshot archive, ~48 MB (~242k OSV reports). Only `osv/malicious/**` is indexed, locally. Sends your IP and `User-Agent: bastion/<version>`; nothing about your packages or scans is sent, and the index is never re-uploaded |
 | `sts.<region>.amazonaws.com` | Only on user action: test an AWS connection | `GetCallerIdentity`, signed with the credentials of the AWS profile you chose; the account id and ARN come back |
 | `ecr.<region>.amazonaws.com` | Only on user action: discover ECR repositories, or start an ECR image scan | `DescribeRepositories`, `DescribeImages` and `GetAuthorizationToken`, signed with the credentials of the AWS profile you chose; repository names, tag names, digests and push times come back |
@@ -34,7 +34,11 @@ it on: Trivy runs with `--disable-telemetry --skip-version-check`, scans query
 The install-time guard (`bastion guard`) adds no destination to this list: it reads
 only local files and the local index cache. `bastion guard inventory` makes no network
 call at all; the guard reuses the `ossf/malicious-packages` index calls above and never
-downloads from a shim invocation.
+downloads from a shim invocation. `bastion guard refresh` — the command the GitHub
+guard action runs before its strict step — makes exactly those two calls, and only
+after the index is enabled; it never turns the opt-in on itself. The action writes the
+same `malware-index-settings.json` consent file the UI writes into the job's temporary
+data directory, then warms the cached index it reuses for the install.
 
 The Opengrep rule set is licensed LGPL-2.1 with the Commons Clause. Bastion does
 not vendor it: it is downloaded at runtime, only after you opt in, into the cache
