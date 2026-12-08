@@ -29,7 +29,7 @@ import (
 
 // Version is the Trivy release this adapter is built against. It must match the
 // github.com/aquasecurity/trivy version pinned in go.mod.
-const Version = "0.76.2"
+const Version = "0.77.0"
 
 // enabledScanners is the scanner set bastion uses. Secrets are owned by
 // Gitleaks (PROJECT_SPEC.md §3), so Trivy's secret scanner stays off.
