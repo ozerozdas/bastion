@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -117,11 +118,20 @@ func guardRefreshArchive(t *testing.T) []byte {
 // enabled false no consent file is written, which is the off default.
 func guardRefreshDepsFor(t *testing.T, server *httptest.Server, enabled bool) guardRefreshDeps {
 	t.Helper()
+	deps, _ := guardRefreshDepsWithCache(t, server, enabled)
+	return deps
+}
+
+// guardRefreshDepsWithCache is guardRefreshDepsFor that also returns the cache
+// directory, for tests that tamper with the cached index.
+func guardRefreshDepsWithCache(t *testing.T, server *httptest.Server, enabled bool) (guardRefreshDeps, string) {
+	t.Helper()
 	dataDir := t.TempDir()
+	cacheDir := t.TempDir()
 	base := strings.TrimRight(server.URL, "/")
 	service := malwaredb.New(malwaredb.Config{
 		DataDir:    dataDir,
-		CacheDir:   t.TempDir(),
+		CacheDir:   cacheDir,
 		SHAURL:     base + "/repos/ossf/malicious-packages/commits/main",
 		TarballURL: base + "/tar.gz",
 		Spawn:      func(f func()) { f() },
@@ -136,7 +146,7 @@ func guardRefreshDepsFor(t *testing.T, server *httptest.Server, enabled bool) gu
 		service:      service,
 		settingsPath: filepath.Join(dataDir, malwareIndexSettingsFile),
 		timeout:      time.Minute,
-	}
+	}, cacheDir
 }
 
 func TestGuardRefreshDownloadsIndex(t *testing.T) {
@@ -190,6 +200,25 @@ func TestGuardRefreshReusesIndexWithinDailyBudget(t *testing.T) {
 	}
 	if sha, tar := snapshot.counts(); sha != 1 || tar != 1 {
 		t.Errorf("requests = %d commit, %d archive; want the second run to skip the network", sha, tar)
+	}
+}
+
+// TestGuardRefreshFailsWithoutIndexFile covers a partly restored CI cache: the
+// metadata says the index was built today, but the index file is gone. Inside
+// the daily budget Refresh does nothing, so refresh must not report success.
+func TestGuardRefreshFailsWithoutIndexFile(t *testing.T) {
+	snapshot := newGuardRefreshSnapshot(t)
+	deps, cacheDir := guardRefreshDepsWithCache(t, snapshot.start(), true)
+	if _, err := runGuardRefresh(t.Context(), deps); err != nil {
+		t.Fatalf("first runGuardRefresh: %v", err)
+	}
+	if err := os.Remove(filepath.Join(cacheDir, "malware-index", "malware-index.json.gz")); err != nil {
+		if err := os.Remove(filepath.Join(cacheDir, "malware-index.json.gz")); err != nil {
+			t.Fatalf("remove the cached index: %v", err)
+		}
+	}
+	if _, err := runGuardRefresh(t.Context(), deps); err == nil {
+		t.Fatal("runGuardRefresh succeeded without an index file, want an error")
 	}
 }
 

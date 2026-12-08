@@ -198,7 +198,7 @@ func runGuardRefresh(ctx context.Context, deps guardRefreshDeps) (guardRefreshRe
 		return guardRefreshReport{}, fmt.Errorf("guard refresh: %w", err)
 	}
 	after := deps.service.Snapshot()
-	if after.BuiltAt.IsZero() {
+	if after.BuiltAt.IsZero() || !deps.service.HasCachedIndex() {
 		return guardRefreshReport{}, errors.New("guard refresh: refresh finished without an index")
 	}
 	return guardRefreshReport{
