@@ -48,7 +48,10 @@ SELECT f.rule_id, f.package_name
 FROM (
     SELECT l.image_asset_id,
            (SELECT MAX(s.id) FROM scans s
-            WHERE s.asset_id = l.image_asset_id AND s.status = 'succeeded') AS scan_id
+            WHERE s.asset_id = l.image_asset_id AND s.status = 'succeeded'
+              -- A branch scan (fix plan verification, #207) is not the image's
+              -- latest scan.
+              AND s.ref_override IS NULL) AS scan_id
     FROM asset_links l
     WHERE l.repo_asset_id = sqlc.arg(repo_asset_id)
 ) linked
@@ -66,6 +69,9 @@ GROUP BY f.rule_id, f.package_name;
 SELECT l.image_asset_id, MAX(s.id) AS scan_id
 FROM asset_links l
 JOIN scans s ON s.asset_id = l.image_asset_id AND s.status = 'succeeded'
+    -- A branch scan (fix plan verification, #207) is not the image's latest
+    -- scan.
+    AND s.ref_override IS NULL
 WHERE l.repo_asset_id = sqlc.arg(repo_asset_id)
 GROUP BY l.image_asset_id
 ORDER BY scan_id DESC

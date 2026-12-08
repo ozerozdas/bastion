@@ -46,7 +46,11 @@ func TestResolveTarget(t *testing.T) {
 
 // TestScanArgs pins the scanner set: secrets belong to Gitleaks, not Trivy.
 func TestScanArgs(t *testing.T) {
-	args := scanArgs("/tmp/cache", []string{"/scan/testdata", "/scan/other/fixtures"})
+	packs := []checkPack{
+		{name: "alpha", dir: "/packs/alpha"},
+		{name: "beta", dir: "/packs/beta"},
+	}
+	args := scanArgs("/tmp/cache", []string{"/scan/testdata", "/scan/other/fixtures"}, packs)
 
 	valueOf := func(name string) (string, bool) {
 		i := slices.Index(args, name)
@@ -87,6 +91,23 @@ func TestScanArgs(t *testing.T) {
 	}
 	if got, want := valuesOf("--skip-dirs"), []string{"/scan/testdata", "/scan/other/fixtures"}; !slices.Equal(got, want) {
 		t.Fatalf("--skip-dirs = %v, want %v", got, want)
+	}
+	if got, want := valuesOf("--config-check"), []string{"/packs/alpha", "/packs/beta"}; !slices.Equal(got, want) {
+		t.Fatalf("--config-check = %v, want %v", got, want)
+	}
+	if got, want := valuesOf("--check-namespaces"), []string{"user"}; !slices.Equal(got, want) {
+		t.Fatalf("--check-namespaces = %v, want %v", got, want)
+	}
+}
+
+// TestScanArgsWithoutPacks pins that a scan without user packs is byte-for-byte
+// the surface bastion used before packs existed.
+func TestScanArgsWithoutPacks(t *testing.T) {
+	args := scanArgs("/tmp/cache", nil, nil)
+	for _, unwanted := range []string{"--config-check", "--check-namespaces"} {
+		if slices.Contains(args, unwanted) {
+			t.Fatalf("scanArgs without packs contains %s: %v", unwanted, args)
+		}
 	}
 }
 

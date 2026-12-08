@@ -1,3 +1,5 @@
+import type { FindingType, Severity } from '../api/findings'
+
 /** isHttpsUrl allows a reference to become a link only over https (§4.3). */
 export function isHttpsUrl(value: string): boolean {
   return value.trim().toLowerCase().startsWith('https://')
@@ -118,6 +120,26 @@ function parseSortOrder(raw: unknown): SortOrder | undefined {
 /** FindingsView names the two ways the Findings page lists rows (#90). */
 export type FindingsView = 'single' | 'grouped'
 
+/** findingsSeverities are the severity values the Findings filter offers. */
+const findingsSeverities: readonly Severity[] = [
+  'critical',
+  'high',
+  'medium',
+  'low',
+  'unknown',
+]
+
+/** findingsTypes are the finding types the Findings filter offers. */
+const findingsTypes: readonly FindingType[] = [
+  'vulnerability',
+  'secret',
+  'outdated',
+  'misconfig',
+  'license',
+  'malware',
+  'sast',
+]
+
 /** FindingsPageSizes are the page sizes the Findings table offers. */
 export const findingsPageSizes = [25, 50, 100, 200] as const
 
@@ -151,16 +173,21 @@ export type FindingsSearch = {
   order?: SortOrder
   /** ?q= is a text search over title, rule, package and path; absent is none. */
   q?: string
+  /** ?severity=<level> narrows the list to one severity; absent is every level. */
+  severity?: Severity
+  /** ?type=<kind> narrows the list to one finding type; absent is every type. */
+  type?: FindingType
 }
 
 /**
  * parseFindingsSearch reads ?view=single, ?asset=<id>, ?tab=fix-plan, ?page=<n>,
- * ?size=<n> and ?q=<text> from the Findings route. Without an asset the view
- * defaults to grouped (#106), so its URL is the bare path; an unknown view falls
- * back to that default. ?asset= forces single and drops any view. A page below 2
- * or a size that is not offered is dropped, so the URL stays canonical. ?q= is
- * trimmed and capped, and the fix plan tab, which is not a findings list, drops
- * it.
+ * ?size=<n>, ?q=<text>, ?severity=<level> and ?type=<kind> from the Findings
+ * route. Without an asset the view defaults to grouped (#106), so its URL is
+ * the bare path; an unknown view falls back to that default. ?asset= forces
+ * single and drops any view. A page below 2, a size that is not offered or a
+ * severity or type the filter cannot offer is dropped, so the URL stays
+ * canonical. ?q= is trimmed and capped, and the fix plan tab, which is not a
+ * findings list, drops it along with the list's filters.
  */
 export function parseFindingsSearch(
   search: Record<string, unknown>,
@@ -171,12 +198,19 @@ export function parseFindingsSearch(
   const sort = parseSortColumn(search.sort, findingsSortColumns)
   const order = sort === undefined ? undefined : parseSortOrder(search.order)
   const q = parseSearchQuery(search.q)
-  const paging: Pick<FindingsSearch, 'page' | 'size' | 'sort' | 'order' | 'q'> = {
+  const severity = parseSortColumn(search.severity, findingsSeverities)
+  const type = parseSortColumn(search.type, findingsTypes)
+  const paging: Pick<
+    FindingsSearch,
+    'page' | 'size' | 'sort' | 'order' | 'q' | 'severity' | 'type'
+  > = {
     ...(page !== undefined && page > 1 ? { page } : {}),
     ...(size !== undefined && size !== defaultFindingsPageSize ? { size } : {}),
     ...(sort === undefined ? {} : { sort }),
     ...(order === undefined ? {} : { order }),
     ...(q === undefined ? {} : { q }),
+    ...(severity === undefined ? {} : { severity }),
+    ...(type === undefined ? {} : { type }),
   }
   if (search.tab === 'fix-plan') {
     return { tab: 'fix-plan', ...asset }

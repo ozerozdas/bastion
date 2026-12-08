@@ -54,6 +54,9 @@ type fakeGitHub struct {
 	// pullRequestFactory backs the fix plan pull request endpoint (#47). Nil
 	// leaves the endpoint unconfigured.
 	pullRequestFactory reports.PullRequestClientFactory
+	// scanEnqueuerOff leaves the fix plan verification endpoint (#207) without
+	// a scan enqueuer, so a test can assert the 503 answer.
+	scanEnqueuerOff bool
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -256,9 +259,30 @@ func newTestServerWithTrivyDB(t *testing.T, manager *trivy.Manager) *testServer 
 	return newTestServerWithConfig(t, nil, nil, manager, nil, nil, nil, nil)
 }
 
+// newTestServerWithMalwareIndex is newTestServer with a caller-controlled
+// malware index, so handler tests observe the reported status and the stored
+// choice without reaching github.com/ossf/malicious-packages.
+func newTestServerWithMalwareIndex(t *testing.T, service malwareIndexService) *testServer {
+	t.Helper()
+	return newTestServerWithConfig(t, nil, nil, nil, nil, nil, nil, nil, func(cfg *Config) {
+		cfg.MalwareIndex = service
+	})
+}
+
+// newTestServerWithOSV is newTestServer with a caller-controlled OSV online
+// lookup setting, so handler tests observe the stored choice without reaching
+// api.osv.dev.
+func newTestServerWithOSV(t *testing.T, settings osvSettings) *testServer {
+	t.Helper()
+	return newTestServerWithConfig(t, nil, nil, nil, nil, nil, nil, nil, func(cfg *Config) {
+		cfg.OSV = settings
+	})
+}
+
 // newTestServerWithConfig builds the test server with every optional service a
-// caller wants to control. Nil values get the defaults described above.
-func newTestServerWithConfig(t *testing.T, fake *fakeGitHub, checker *update.Checker, manager *trivy.Manager, feed *epss.Service, outdated *depsdev.Service, sast *opengrep.Service, news *securitynews.Service) *testServer {
+// caller wants to control. Nil values get the defaults described above. The
+// variadic mutate functions run last, for a service only one test needs.
+func newTestServerWithConfig(t *testing.T, fake *fakeGitHub, checker *update.Checker, manager *trivy.Manager, feed *epss.Service, outdated *depsdev.Service, sast *opengrep.Service, news *securitynews.Service, mutate ...func(*Config)) *testServer {
 	t.Helper()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -296,9 +320,21 @@ func newTestServerWithConfig(t *testing.T, fake *fakeGitHub, checker *update.Che
 		t.Fatalf("NewService: %v", err)
 	}
 
+	// No sources or scanners: a queued scan fails its pipeline quickly, which
+	// is all the API tests need (the endpoint contract, not scanning).
+	bus := events.NewBroker()
+	scanManager, err := jobs.New(jobs.Config{DB: db, Concurrency: 1, Events: bus})
+	if err != nil {
+		t.Fatalf("jobs.New: %v", err)
+	}
+	t.Cleanup(func() { _ = scanManager.Close() })
+
 	reportOptions := testEPSSOption(feed)
 	if fake.pullRequestFactory != nil {
 		reportOptions = append(reportOptions, reports.WithGitHub(fake.pullRequestFactory, fakeGitHubTokens{}))
+	}
+	if !fake.scanEnqueuerOff {
+		reportOptions = append(reportOptions, reports.WithScanEnqueuer(scanManager))
 	}
 	reportService, err := reports.NewService(db, reportOptions...)
 	if err != nil {
@@ -327,15 +363,6 @@ func newTestServerWithConfig(t *testing.T, fake *fakeGitHub, checker *update.Che
 		t.Fatalf("localllm.New: %v", err)
 	}
 
-	// No sources or scanners: a queued scan fails its pipeline quickly, which
-	// is all the API tests need (the endpoint contract, not scanning).
-	bus := events.NewBroker()
-	scanManager, err := jobs.New(jobs.Config{DB: db, Concurrency: 1, Events: bus})
-	if err != nil {
-		t.Fatalf("jobs.New: %v", err)
-	}
-	t.Cleanup(func() { _ = scanManager.Close() })
-
 	assetService, err := assets.NewService(db,
 		assets.WithScanManager(scanManager),
 		assets.WithGitHub(
@@ -360,7 +387,7 @@ func newTestServerWithConfig(t *testing.T, fake *fakeGitHub, checker *update.Che
 	if sast != nil {
 		sastService = sast
 	}
-	srv, err := New(Config{
+	cfg := Config{
 		Version:       "test-version",
 		Port:          port,
 		Logger:        slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -382,7 +409,11 @@ func newTestServerWithConfig(t *testing.T, fake *fakeGitHub, checker *update.Che
 			Command: "/opt/bastion/bin/bastion",
 			Args:    []string{"mcp", "--data-dir", filepath.Join(t.TempDir(), "data")},
 		},
-	})
+	}
+	for _, apply := range mutate {
+		apply(&cfg)
+	}
+	srv, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

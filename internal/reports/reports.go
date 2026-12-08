@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/ozerozdas/bastion/internal/epss"
@@ -37,6 +38,14 @@ type Service struct {
 	// nil means the endpoint answers "not configured".
 	newGitHub PullRequestClientFactory
 	tokens    GitTokenSource
+	// scans queues the branch scan a fix plan verification runs (#207). Nil
+	// means the verify endpoint answers "not configured".
+	scans ScanEnqueuer
+	// verifyLocks serializes the check-and-queue of a fix plan verification per
+	// asset and step. bastion is one local process behind the serve lock, so an
+	// in-process lock is enough; without it two concurrent clicks both see no
+	// verification and both queue a scan.
+	verifyLocks sync.Map // map[string]*sync.Mutex
 }
 
 // EPSSLookup resolves a CVE to its EPSS prediction. *epss.Service implements
@@ -90,13 +99,14 @@ func (s *Service) expiryNow() string {
 	return store.FormatTimestamp(s.now())
 }
 
-// SeverityTotals is the open finding count per severity.
+// SeverityTotals is the open finding count per severity. Its JSON tags shape
+// the snapshot export only; the HTTP API sends the generated gen types.
 type SeverityTotals struct {
-	Critical int
-	High     int
-	Medium   int
-	Low      int
-	Unknown  int
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
+	Unknown  int `json:"unknown"`
 }
 
 // TypeTotals is the open finding count per finding type (§5).

@@ -1,0 +1,28 @@
+{
+  "findings": [
+    {
+      "asset_id": 1,
+      "type": "sast",
+      "rule_id": "bastion.custom.no-eval",
+      "severity": "high",
+      "title": "Custom rule - eval() is not allowed",
+      "location": "app.py:2",
+      "rule_pack": "custom",
+      "scanner": "opengrep",
+      "fingerprint": "73dcc12620ceabb7199bf332cba9988c74dd9a3c9a35bb954919e4b71e565153",
+      "occurrences": 0
+    },
+    {
+      "asset_id": 1,
+      "type": "sast",
+      "rule_id": "python.lang.security.audit.eval-detected",
+      "severity": "medium",
+      "title": "Detected the use of eval().",
+      "location": "app.py:4",
+      "scanner": "opengrep",
+      "fingerprint": "2bc771f04334456d0dd1913e1b8d25aeec7338b3306e2280ead58badcf7c8db0",
+      "occurrences": 0
+    }
+  ],
+  "packages": null
+}

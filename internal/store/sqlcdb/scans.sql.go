@@ -91,29 +91,32 @@ func (q *Queries) CountScans(ctx context.Context, assetID interface{}) (int64, e
 }
 
 const createScan = `-- name: CreateScan :one
-INSERT INTO scans (asset_id, target_ref, status, "trigger", started_at)
+INSERT INTO scans (asset_id, target_ref, ref_override, status, "trigger", started_at)
 VALUES (
     ?1,
     ?2,
     ?3,
     ?4,
-    ?5
+    ?5,
+    ?6
 )
-RETURNING id, asset_id, target_ref, status, "trigger", started_at, finished_at, error
+RETURNING id, asset_id, target_ref, status, "trigger", started_at, finished_at, error, ref_override
 `
 
 type CreateScanParams struct {
-	AssetID   int64
-	TargetRef sql.NullString
-	Status    string
-	Trigger   string
-	StartedAt sql.NullString
+	AssetID     int64
+	TargetRef   sql.NullString
+	RefOverride sql.NullString
+	Status      string
+	Trigger     string
+	StartedAt   sql.NullString
 }
 
 func (q *Queries) CreateScan(ctx context.Context, arg CreateScanParams) (Scan, error) {
 	row := q.db.QueryRowContext(ctx, createScan,
 		arg.AssetID,
 		arg.TargetRef,
+		arg.RefOverride,
 		arg.Status,
 		arg.Trigger,
 		arg.StartedAt,
@@ -128,6 +131,7 @@ func (q *Queries) CreateScan(ctx context.Context, arg CreateScanParams) (Scan, e
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Error,
+		&i.RefOverride,
 	)
 	return i, err
 }
@@ -187,9 +191,12 @@ func (q *Queries) FinishScan(ctx context.Context, arg FinishScanParams) error {
 }
 
 const getActiveScanByAsset = `-- name: GetActiveScanByAsset :one
-SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error FROM scans
+SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error, ref_override FROM scans
 WHERE asset_id = ?1
   AND status IN ('queued', 'running')
+  -- A branch scan (fix plan verification, #207) does not cover the asset, so
+  -- it must not make a scan request look already queued.
+  AND ref_override IS NULL
 ORDER BY id DESC
 LIMIT 1
 `
@@ -209,14 +216,45 @@ func (q *Queries) GetActiveScanByAsset(ctx context.Context, assetID int64) (Scan
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Error,
+		&i.RefOverride,
+	)
+	return i, err
+}
+
+const getLatestSucceededScan = `-- name: GetLatestSucceededScan :one
+SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error, ref_override FROM scans
+WHERE asset_id = ?1
+  AND status = 'succeeded'
+  AND ref_override IS NULL
+ORDER BY id DESC
+LIMIT 1
+`
+
+// The asset's newest succeeded default-branch scan, the scan its open
+// findings and fix plan are read from. A branch scan is never this scan.
+// sql.ErrNoRows means the asset has not finished a scan.
+func (q *Queries) GetLatestSucceededScan(ctx context.Context, assetID int64) (Scan, error) {
+	row := q.db.QueryRowContext(ctx, getLatestSucceededScan, assetID)
+	var i Scan
+	err := row.Scan(
+		&i.ID,
+		&i.AssetID,
+		&i.TargetRef,
+		&i.Status,
+		&i.Trigger,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Error,
+		&i.RefOverride,
 	)
 	return i, err
 }
 
 const getPreviousSucceededScan = `-- name: GetPreviousSucceededScan :one
-SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error FROM scans
+SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error, ref_override FROM scans
 WHERE asset_id = ?1
   AND status = 'succeeded'
+  AND ref_override IS NULL
   AND id < ?2
 ORDER BY id DESC
 LIMIT 1
@@ -227,9 +265,11 @@ type GetPreviousSucceededScanParams struct {
 	ID      int64
 }
 
-// The newest succeeded scan of one asset older than the given scan: the default
-// baseline of a diff. sql.ErrNoRows means the given scan is the asset's first
-// succeeded one, so there is nothing to compare against.
+// The newest succeeded default-branch scan of one asset older than the given
+// scan: the default baseline of a diff. Branch scans (a fix plan verification,
+// #207) are skipped: they describe a pull request, not the asset. sql.ErrNoRows
+// means the given scan is the asset's first succeeded one, so there is nothing
+// to compare against.
 func (q *Queries) GetPreviousSucceededScan(ctx context.Context, arg GetPreviousSucceededScanParams) (Scan, error) {
 	row := q.db.QueryRowContext(ctx, getPreviousSucceededScan, arg.AssetID, arg.ID)
 	var i Scan
@@ -242,12 +282,13 @@ func (q *Queries) GetPreviousSucceededScan(ctx context.Context, arg GetPreviousS
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Error,
+		&i.RefOverride,
 	)
 	return i, err
 }
 
 const getScan = `-- name: GetScan :one
-SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error FROM scans WHERE id = ?1
+SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error, ref_override FROM scans WHERE id = ?1
 `
 
 func (q *Queries) GetScan(ctx context.Context, id int64) (Scan, error) {
@@ -262,6 +303,7 @@ func (q *Queries) GetScan(ctx context.Context, id int64) (Scan, error) {
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.Error,
+		&i.RefOverride,
 	)
 	return i, err
 }
@@ -309,7 +351,7 @@ func (q *Queries) InsertScannerRun(ctx context.Context, arg InsertScannerRunPara
 }
 
 const listQueuedScansByTrigger = `-- name: ListQueuedScansByTrigger :many
-SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error FROM scans
+SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error, ref_override FROM scans
 WHERE status = 'queued'
   AND "trigger" = ?1
 ORDER BY id
@@ -335,6 +377,7 @@ func (q *Queries) ListQueuedScansByTrigger(ctx context.Context, trigger string) 
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.Error,
+			&i.RefOverride,
 		); err != nil {
 			return nil, err
 		}
@@ -434,7 +477,7 @@ WITH scan_counts AS (
     GROUP BY f.scan_id
 )
 SELECT
-    s.id, s.asset_id, s.target_ref, s.status, s."trigger", s.started_at, s.finished_at, s.error,
+    s.id, s.asset_id, s.target_ref, s.status, s."trigger", s.started_at, s.finished_at, s.error, s.ref_override,
     -- The sort is a whitelisted key, not SQL: sort_key names a fixed ORDER BY
     -- expression and sort_order picks its direction. sqlc only generates
     -- arguments it sees in the SELECT list, so both travel as columns.
@@ -532,6 +575,7 @@ func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListSca
 			&i.Scan.StartedAt,
 			&i.Scan.FinishedAt,
 			&i.Scan.Error,
+			&i.Scan.RefOverride,
 			&i.SortKey,
 			&i.SortOrder,
 			&i.CriticalCount,
@@ -554,7 +598,7 @@ func (q *Queries) ListScans(ctx context.Context, arg ListScansParams) ([]ListSca
 }
 
 const listScansByAsset = `-- name: ListScansByAsset :many
-SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error FROM scans WHERE asset_id = ?1 ORDER BY id DESC LIMIT ?2
+SELECT id, asset_id, target_ref, status, "trigger", started_at, finished_at, error, ref_override FROM scans WHERE asset_id = ?1 ORDER BY id DESC LIMIT ?2
 `
 
 type ListScansByAssetParams struct {
@@ -582,6 +626,7 @@ func (q *Queries) ListScansByAsset(ctx context.Context, arg ListScansByAssetPara
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.Error,
+			&i.RefOverride,
 		); err != nil {
 			return nil, err
 		}

@@ -84,6 +84,9 @@ func (a *fakeGitHubAPI) handle(w http.ResponseWriter, r *http.Request) {
 			"default_branch": "main",
 			"owner":          map[string]any{"login": "acme"},
 		})
+	case "GET /repos/acme/app/commits/bastion/bump-lodash-4.17.21":
+		w.Header().Set("Content-Type", "application/vnd.github.sha")
+		_, _ = io.WriteString(w, fakeHeadSHA)
 	case "GET /repos/acme/app/commits/main":
 		w.Header().Set("Content-Type", "application/vnd.github.sha")
 		_, _ = io.WriteString(w, fakeHeadSHA)

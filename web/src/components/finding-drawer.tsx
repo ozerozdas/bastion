@@ -124,7 +124,7 @@ export function FindingDrawer({
         aria-labelledby="finding-title"
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="panel-side absolute inset-y-0 right-0 flex w-full max-w-[460px] flex-col gap-4 overflow-y-auto border-l border-border-subtle bg-surface p-5 shadow-xl focus:outline-none"
+        className="panel-side finding-drawer-panel absolute inset-y-0 right-0 flex w-full max-w-[460px] flex-col gap-4 overflow-y-auto border-l border-border-subtle bg-surface p-5 shadow-xl focus:outline-none"
       >
         <div className="sticky -top-5 z-10 -mx-5 -mt-5 flex items-start gap-3 border-b border-border-subtle bg-surface px-5 pt-5 pb-3">
           <div className="flex min-w-0 flex-col gap-1.5">

@@ -52,6 +52,18 @@ tags:
       made. When on, the gzipped CSV is cached and refreshed at most daily, and
       findings carry its score at read time. `GET /api/epss` never blocks on
       the network.
+  - name: malware-index
+    description: |
+      The opt-in local malware index. When on, bastion downloads a snapshot of
+      github.com/ossf/malicious-packages at most once a day (~48 MB compressed)
+      and matches the package inventory against it on this machine. Off by
+      default; with the setting off no request is made. `GET
+      /api/malware-index` never blocks on the network.
+  - name: osv
+    description: |
+      The OSV.dev online advisory lookup. On by default. When off, scans send
+      nothing to api.osv.dev and findings carry only what local matchers
+      report. `GET /api/osv` and `PUT /api/osv` only read and store the choice.
   - name: outdated
     description: |
       The opt-in outdated-package lookup (#38). When on, a scan asks
@@ -359,6 +371,122 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EPSSStatus"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "421":
+          $ref: "#/components/responses/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+  /api/malware-index:
+    get:
+      operationId: getMalwareIndexStatus
+      summary: Report the local malware index state.
+      description: |
+        Returns the stored opt-in setting and the cached index: the dataset
+        commit it was built from, when it was built, how many malicious-package
+        advisories and package names it holds, and how many advisory entries
+        could not be evaluated. With the setting off no request is made. With
+        it on, a snapshot whose upstream commit is older than 24 hours is
+        checked in the background; this response carries the cached values
+        immediately.
+      tags: [malware-index]
+      responses:
+        "200":
+          description: The current local malware index state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MalwareIndexStatus"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "421":
+          $ref: "#/components/responses/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: setMalwareIndexEnabled
+      summary: Store the local malware index opt-in choice.
+      description: |
+        Only the UI calls this. `enabled: false` stops every future download and
+        deletes nothing already cached. Turning it on clears the daily budget so
+        an index is built at once when none exists; the response is the updated
+        status.
+      tags: [malware-index]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetMalwareIndexEnabledRequest"
+      responses:
+        "200":
+          description: The choice was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MalwareIndexStatus"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "421":
+          $ref: "#/components/responses/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+  /api/osv:
+    get:
+      operationId: getOSVStatus
+      summary: Report the OSV.dev online lookup state.
+      description: |
+        Returns the stored setting only. It is on by default; a missing
+        settings file means on, which keeps the behaviour of earlier versions.
+        With it off no request reaches api.osv.dev.
+      tags: [osv]
+      responses:
+        "200":
+          description: The current OSV online lookup state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OSVStatus"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "421":
+          $ref: "#/components/responses/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: setOSVEnabled
+      summary: Store the OSV.dev online lookup choice.
+      description: |
+        Only the UI calls this. `enabled: false` stops every future request to
+        api.osv.dev; the next scan reports only what local matchers find.
+        Turning it on affects the next scan; the response is the updated
+        status.
+      tags: [osv]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetOSVEnabledRequest"
+      responses:
+        "200":
+          description: The choice was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OSVStatus"
         "400":
           $ref: "#/components/responses/Problem"
         "401":
@@ -1127,6 +1255,91 @@ paths:
           $ref: "#/components/responses/Problem"
         "502":
           description: GitHub failed the request; the detail carries the hint.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/assets/{id}/fix-plan/verify:
+    post:
+      operationId: verifyFixPlanPullRequest
+      summary: Scan a fix plan pull request's head commit.
+      description: |
+        Verification (#207) scans the head commit of the pull request recorded
+        for one fix plan step, as a branch scan, and compares that scan with the
+        asset's current default-branch scan. The result answers how many of the
+        step's promised findings the pull request closes and what it introduces
+        on the way.
+
+        The verification queues a scan, so it answers `202`: the outcome appears
+        on the step's `verification` in `GET /api/assets/{id}/fix-plan` once the
+        scan finishes. `ecosystem`, `package` and `target` must match a step of
+        the asset's current fix plan exactly; bastion recomputes the plan and
+        never trusts a client-supplied branch or commit. The step must already
+        have a recorded pull request, since that is what gets scanned.
+      tags: [findings]
+      parameters:
+        - $ref: "#/components/parameters/AssetID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FixPlanVerificationRequest"
+      responses:
+        "202":
+          description: The verification was queued; its scan runs in the background.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FixPlanVerification"
+        "400":
+          description: |
+            A field is empty, the asset id is not a positive integer, or no step
+            of the current plan matches `ecosystem`, `package` and `target`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          description: The asset does not exist.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: |
+            The step has no recorded pull request to scan, or the asset has no
+            succeeded scan to compare the branch against.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "421":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: |
+            The asset cannot be verified (not a repository, no GitHub
+            connection, unsupported connection kind).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
+        "502":
+          description: GitHub failed the request; the detail carries the hint.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: |
+            The server was built without the scan pipeline or the GitHub client
+            the verification needs.
           content:
             application/problem+json:
               schema:
@@ -2804,6 +3017,70 @@ paths:
           $ref: "#/components/responses/Problem"
         "500":
           $ref: "#/components/responses/Problem"
+  /api/reports/snapshot:
+    get:
+      operationId: downloadReportSnapshot
+      summary: Download the fleet or one asset's security report snapshot.
+      description: |
+        Writes one offline snapshot of the fleet — scan coverage, open findings,
+        SLA status, triage decisions, suppression rules and the licence policy —
+        as a single document. `format=md` (the CLI default) is
+        GitHub-flavoured Markdown, `format=html` a self-contained page and
+        `format=json` the default machine-readable snapshot. `asset_id` narrows
+        the scope to one asset; an unknown id yields an empty snapshot.
+
+        The `Content-Disposition` filename is
+        `bastion-report-<YYYYMMDD-HHMM>.<ext>`, stamped from the snapshot's
+        `generated_at` in UTC. Every response carries
+        `X-Content-Type-Options: nosniff`; the HTML response also carries
+        `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`,
+        so the downloaded page can neither fetch nor run anything.
+
+        This operation is hand-written in `internal/httpapi/reports_snapshot.go`
+        and excluded from codegen (api/oapi-codegen.yaml): the generated strict
+        server cannot set the `Content-Disposition` header. The spec stays the
+        contract.
+      tags: [reports]
+      parameters:
+        - $ref: "#/components/parameters/ReportSnapshotFormatQuery"
+        - $ref: "#/components/parameters/AssetIDQuery"
+      responses:
+        "200":
+          description: The snapshot as one downloadable document.
+          headers:
+            Content-Disposition:
+              description: |
+                Attachment with the filename
+                `bastion-report-<YYYYMMDD-HHMM>.<ext>`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+            text/markdown:
+              schema:
+                type: string
+            text/html:
+              schema:
+                type: string
+        "400":
+          description: |
+            `format` is not one of `md`, `html` or `json`, or `asset_id` is not
+            a positive integer.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "421":
+          $ref: "#/components/responses/Problem"
+        "500":
+          $ref: "#/components/responses/Problem"
   /api/reports/audit:
     get:
       operationId: getReportAudit
@@ -3167,6 +3444,16 @@ components:
         type: string
         enum: [grouped, single]
         default: grouped
+    ReportSnapshotFormatQuery:
+      name: format
+      in: query
+      required: false
+      description: |
+        The document format: `json` (the default), `md` or `html`. Any other
+        value is rejected with 400.
+      schema:
+        type: string
+        default: json
   responses:
     Problem:
       description: |
@@ -3339,6 +3626,91 @@ components:
           description: |
             True opts in to the daily FIRST.org download; false turns it off and
             stops every future request.
+    MalwareIndexStatus:
+      type: object
+      title: MalwareIndexStatus
+      description: |
+        The local malware index as the UI and the CLI see it. Optional fields
+        are absent when no index has been built yet or the last refresh failed.
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: |
+            The stored opt-in setting. False means no download is ever made and
+            scans carry only the malware findings another matcher reports.
+        sha:
+          type: string
+          description: |
+            The ossf/malicious-packages commit the cached index was built from.
+          examples: ["4f9c2a1b7d3e5f60718293a4b5c6d7e8f9012345"]
+        built_at:
+          type: string
+          format: date-time
+          description: When the cached index was built.
+        last_attempt:
+          type: string
+          format: date-time
+          description: |
+            When the daily check last ran, successful or not. It keeps the
+            once-a-day budget across restarts.
+        count:
+          type: integer
+          minimum: 0
+          description: Number of malicious-package advisories in the index.
+        packages:
+          type: integer
+          minimum: 0
+          description: Number of distinct ecosystem/package-name keys in the index.
+        unevaluable:
+          type: integer
+          minimum: 0
+          description: |
+            Advisory entries whose version ranges this build cannot evaluate,
+            and that carry no explicit version list. They are never matched
+            rather than guessed.
+        error:
+          type: string
+          description: |
+            Why the last refresh failed. The previous index, if any, stays in
+            use, so scans keep matching against it.
+    SetMalwareIndexEnabledRequest:
+      type: object
+      title: SetMalwareIndexEnabledRequest
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: |
+            True opts in to the daily snapshot download and local matching;
+            false turns it off and stops every future request.
+    OSVStatus:
+      type: object
+      title: OSVStatus
+      description: |
+        The OSV.dev online advisory lookup. It is on by default; a missing
+        settings file means on.
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: |
+            False means no request reaches api.osv.dev; package names, versions
+            and ecosystems stay on this machine.
+    SetOSVEnabledRequest:
+      type: object
+      title: SetOSVEnabledRequest
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: |
+            True keeps the online lookup on; false turns it off and stops every
+            future request.
     SecurityNewsSource:
       type: object
       title: SecurityNewsSource
@@ -4322,6 +4694,11 @@ components:
             `CWE-<n>` strings. `[]` when the scanner reported none.
           items:
             type: string
+        rule_pack:
+          type: string
+          description: |
+            Name of the user rule pack that produced a SAST finding (#205).
+            Absent for bundled rules and for every non-SAST finding.
         status:
           $ref: "#/components/schemas/FindingStatus"
         state:
@@ -4518,6 +4895,8 @@ components:
             minimum: 1
         pull_request:
           $ref: "#/components/schemas/FixPlanPullRequest"
+        verification:
+          $ref: "#/components/schemas/FixPlanVerification"
         max_epss:
           $ref: "#/components/schemas/EPSSScore"
         score:
@@ -4665,6 +5044,93 @@ components:
           description: |
             The repository-relative manifest the pull request changed, such as
             `package.json` or `services/api/go.mod`.
+    FixPlanVerification:
+      type: object
+      title: FixPlanVerification
+      description: |
+        The outcome of scanning a fix plan pull request's head commit (#207),
+        compared with the asset's default-branch scan. Present on a step only
+        once a verification was queued. `closed` and `introduced` are meaningful
+        only when `status` is `succeeded`; before that they are `0`.
+      additionalProperties: false
+      required:
+        [status, scan_id, head_sha, base_scan_id, partial, promised, closed, introduced, introduced_finding_ids]
+      properties:
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+        scan_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            The branch scan the verification queued. It carries the pull
+            request's head commit as its ref override, so it never becomes the
+            asset's current scan.
+        base_scan_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            The default-branch scan the branch scan is compared with. The diff
+            page takes it as its baseline (`?against=<id>`), so "see scan" shows
+            the same comparison the counts come from.
+        head_sha:
+          type: string
+          pattern: "^[0-9a-f]{40}$"
+          description: |
+            The pull request branch's commit the scan was queued for, resolved
+            on GitHub when the verification started.
+        partial:
+          type: boolean
+          description: |
+            Whether some scanner failed during the branch scan. The scan still
+            succeeds, but a scanner that did not run reports no findings, so the
+            closed count may be overstated.
+        promised:
+          type: integer
+          minimum: 0
+          description: How many of the step's findings the verification asks the scan to close.
+        closed:
+          type: integer
+          minimum: 0
+          description: How many promised findings the branch scan no longer reports.
+        introduced:
+          type: integer
+          minimum: 0
+          description: |
+            How many vulnerability findings the branch scan reports that the
+            default-branch scan did not; `introduced_finding_ids` names them.
+            Other finding types (such as outdated packages) are not counted.
+        introduced_finding_ids:
+          type: array
+          description: The introduced findings, by id. Empty when there are none.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+    FixPlanVerificationRequest:
+      type: object
+      title: FixPlanVerificationRequest
+      description: |
+        One fix plan step to verify (#207). The three identifiers must match a
+        step of the asset's current plan; the step's recorded pull request is
+        what gets scanned.
+      additionalProperties: false
+      required: [ecosystem, package, target]
+      properties:
+        ecosystem:
+          type: string
+          minLength: 1
+          examples: ["npm", "go"]
+        package:
+          type: string
+          minLength: 1
+          examples: ["lodash"]
+        target:
+          type: string
+          minLength: 1
+          description: The step's exact target version.
+          examples: ["4.17.21"]
     Dashboard:
       type: object
       title: Dashboard

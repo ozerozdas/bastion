@@ -486,6 +486,43 @@ func TestSaveScanResultStoresEmptyCWE(t *testing.T) {
 	}
 }
 
+func TestSaveScanResultPersistsRulePack(t *testing.T) {
+	ctx := context.Background()
+	db, _ := openTestDB(t)
+	queries := sqlcdb.New(db)
+
+	asset := createTestAsset(ctx, t, queries)
+	finding := testFinding(asset.ID, findings.TypeSAST, "bastion.custom.no-eval", findings.SeverityHigh)
+	finding.Scanner = "opengrep"
+	finding.RulePack = "custom"
+
+	scan := createTestScan(ctx, t, queries, asset.ID)
+	if err := store.SaveScanResult(ctx, db, scan.ID, store.ScanResult{
+		Status:     store.ScanStatusSucceeded,
+		TargetRef:  "sha-abc123",
+		FinishedAt: timeAt(10),
+		Findings:   []findings.Finding{finding},
+	}); err != nil {
+		t.Fatalf("SaveScanResult: %v", err)
+	}
+
+	rows, err := queries.ListFindingsByScan(ctx, sqlcdb.ListFindingsByScanParams{ScanID: scan.ID})
+	if err != nil {
+		t.Fatalf("ListFindingsByScan: %v", err)
+	}
+	if len(rows) != 1 || !rows[0].RulePack.Valid || rows[0].RulePack.String != "custom" {
+		t.Fatalf("stored rule_pack = %+v, want custom", rows)
+	}
+
+	report, err := store.LoadScanReport(ctx, db, scan.ID)
+	if err != nil {
+		t.Fatalf("LoadScanReport: %v", err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].RulePack != "custom" {
+		t.Fatalf("roundtripped rule_pack = %+v, want custom", report.Findings)
+	}
+}
+
 func timeAt(hour int) time.Time {
 	return time.Date(2026, time.November, 11, hour, 0, 0, 0, time.UTC)
 }

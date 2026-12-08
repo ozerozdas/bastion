@@ -3,7 +3,48 @@ import { useQuery } from '@tanstack/react-query'
 import { trivyDBQuery, useDownloadTrivyDB } from '../api/trivy-db'
 import { useT } from '../lib/i18n'
 import { trivyDBView } from '../lib/trivy-db'
+import { BarPill } from './bar-pill'
 import { Button } from './ui/button'
+
+/**
+ * TrivyDBPill is the Rail layout's top-bar form of the chip: a short pill that
+ * opens the full card (download or retry) in a popover; while downloading it
+ * is a plain status with a spinner.
+ */
+export function TrivyDBPill() {
+  const t = useT()
+  const { data } = useQuery(trivyDBQuery)
+  const view = trivyDBView(data)
+
+  switch (view.kind) {
+    case 'missing':
+      return (
+        <BarPill label={t('trivyDb.pill.missing')} tone="warning">
+          <TrivyDBChip />
+        </BarPill>
+      )
+    case 'failed':
+      return (
+        <BarPill label={t('trivyDb.pill.failed')} tone="critical">
+          <TrivyDBChip />
+        </BarPill>
+      )
+    case 'downloading':
+      return (
+        <BarPill
+          label={t('trivyDb.pill.downloading')}
+          icon={
+            <span
+              aria-hidden="true"
+              className="size-3 shrink-0 rounded-full border-2 border-border-strong border-t-accent motion-safe:animate-spin"
+            />
+          }
+        />
+      )
+    case 'hidden':
+      return null
+  }
+}
 
 /**
  * TrivyDBChip is the sidebar's vulnerability DB line, above the version chip.

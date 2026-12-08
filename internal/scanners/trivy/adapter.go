@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ozerozdas/bastion/internal/scanners"
 	"github.com/ozerozdas/bastion/internal/sources"
@@ -63,20 +64,50 @@ func (s *Scanner) Scan(ctx context.Context, ws *sources.Workspace, opts scanners
 		}
 	}
 
-	raw, err := s.scan(ctx, ws, opts)
+	// User Rego packs only run on a filesystem or repository workspace: an
+	// image has no local config tree to check. A missing or empty data dir
+	// yields nothing, so the scan is exactly as before.
+	var (
+		packs    []checkPack
+		warnings []string
+	)
+	if ws.Image == "" && ws.Dir != "" {
+		packs, warnings = discoverCheckPacks(opts.DataDir)
+	}
+
+	raw, err := s.scan(ctx, ws, opts, packs)
 	if err != nil {
-		return nil, fmt.Errorf("trivy: scan: %w", err)
+		return nil, scanError(err, packs)
 	}
 	return &scanners.RawResult{
 		Scanner:      s.Name(),
 		Version:      s.Version(),
 		WorkspaceDir: ws.Dir,
 		Raw:          raw,
+		// The namespace→pack map lets Normalize attribute a misconfiguration
+		// to the pack that produced it. It is nil when no pack ran.
+		Data:     packNamespaces(packs),
+		Warnings: warnings,
 	}, nil
 }
 
+// scanError wraps a failed scan. A pack Trivy cannot load aborts the whole
+// scan, and Trivy's own error does not name the file, so the loaded packs are
+// named here: the user needs to know where to look.
+func scanError(err error, packs []checkPack) error {
+	if len(packs) == 0 {
+		return fmt.Errorf("trivy: scan: %w", err)
+	}
+	names := make([]string, len(packs))
+	for i, pack := range packs {
+		names[i] = fmt.Sprintf("%q", pack.name)
+	}
+	return fmt.Errorf("trivy: scan with rule packs %s loaded, one may be at fault: %w",
+		strings.Join(names, ", "), err)
+}
+
 // scan dispatches on the workspace: an image has no directory.
-func (s *Scanner) scan(ctx context.Context, ws *sources.Workspace, opts scanners.Options) (json.RawMessage, error) {
+func (s *Scanner) scan(ctx context.Context, ws *sources.Workspace, opts scanners.Options, packs []checkPack) (json.RawMessage, error) {
 	switch {
 	case ws.Image != "" && ws.RegistryAuth != nil:
 		// A registry target carries a short-lived login resolved for this
@@ -92,7 +123,7 @@ func (s *Scanner) scan(ctx context.Context, ws *sources.Workspace, opts scanners
 		}
 		return ScanImage(ctx, ws.Image, opts.CacheDir, host)
 	case ws.Dir != "":
-		return ScanFS(ctx, ws.Dir, opts.CacheDir, opts.SkipDirs)
+		return ScanFS(ctx, ws.Dir, opts.CacheDir, opts.SkipDirs, packs)
 	default:
 		return nil, errors.New("workspace has neither a directory nor an image")
 	}

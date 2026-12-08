@@ -170,6 +170,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/malware-index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report the local malware index state.
+         * @description Returns the stored opt-in setting and the cached index: the dataset
+         *     commit it was built from, when it was built, how many malicious-package
+         *     advisories and package names it holds, and how many advisory entries
+         *     could not be evaluated. With the setting off no request is made. With
+         *     it on, a snapshot whose upstream commit is older than 24 hours is
+         *     checked in the background; this response carries the cached values
+         *     immediately.
+         */
+        get: operations["getMalwareIndexStatus"];
+        /**
+         * Store the local malware index opt-in choice.
+         * @description Only the UI calls this. `enabled: false` stops every future download and
+         *     deletes nothing already cached. Turning it on clears the daily budget so
+         *     an index is built at once when none exists; the response is the updated
+         *     status.
+         */
+        put: operations["setMalwareIndexEnabled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/osv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report the OSV.dev online lookup state.
+         * @description Returns the stored setting only. It is on by default; a missing
+         *     settings file means on, which keeps the behaviour of earlier versions.
+         *     With it off no request reaches api.osv.dev.
+         */
+        get: operations["getOSVStatus"];
+        /**
+         * Store the OSV.dev online lookup choice.
+         * @description Only the UI calls this. `enabled: false` stops every future request to
+         *     api.osv.dev; the next scan reports only what local matchers find.
+         *     Turning it on affects the next scan; the response is the updated
+         *     status.
+         */
+        put: operations["setOSVEnabled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/security-news": {
         parameters: {
             query?: never;
@@ -568,6 +630,37 @@ export interface paths {
          *     with `422` instead of guessing which manifest entry to bump.
          */
         post: operations["openFixPlanPullRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/fix-plan/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan a fix plan pull request's head commit.
+         * @description Verification (#207) scans the head commit of the pull request recorded
+         *     for one fix plan step, as a branch scan, and compares that scan with the
+         *     asset's current default-branch scan. The result answers how many of the
+         *     step's promised findings the pull request closes and what it introduces
+         *     on the way.
+         *
+         *     The verification queues a scan, so it answers `202`: the outcome appears
+         *     on the step's `verification` in `GET /api/assets/{id}/fix-plan` once the
+         *     scan finishes. `ecosystem`, `package` and `target` must match a step of
+         *     the asset's current fix plan exactly; bastion recomputes the plan and
+         *     never trusts a client-supplied branch or commit. The step must already
+         *     have a recorded pull request, since that is what gets scanned.
+         */
+        post: operations["verifyFixPlanPullRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1436,6 +1529,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the fleet or one asset's security report snapshot.
+         * @description Writes one offline snapshot of the fleet — scan coverage, open findings,
+         *     SLA status, triage decisions, suppression rules and the licence policy —
+         *     as a single document. `format=md` (the CLI default) is
+         *     GitHub-flavoured Markdown, `format=html` a self-contained page and
+         *     `format=json` the default machine-readable snapshot. `asset_id` narrows
+         *     the scope to one asset; an unknown id yields an empty snapshot.
+         *
+         *     The `Content-Disposition` filename is
+         *     `bastion-report-<YYYYMMDD-HHMM>.<ext>`, stamped from the snapshot's
+         *     `generated_at` in UTC. Every response carries
+         *     `X-Content-Type-Options: nosniff`; the HTML response also carries
+         *     `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`,
+         *     so the downloaded page can neither fetch nor run anything.
+         *
+         *     This operation is hand-written in `internal/httpapi/reports_snapshot.go`
+         *     and excluded from codegen (api/oapi-codegen.yaml): the generated strict
+         *     server cannot set the `Content-Disposition` header. The spec stays the
+         *     contract.
+         */
+        get: operations["downloadReportSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/audit": {
         parameters: {
             query?: never;
@@ -1662,6 +1792,77 @@ export interface components {
             /**
              * @description True opts in to the daily FIRST.org download; false turns it off and
              *     stops every future request.
+             */
+            enabled: boolean;
+        };
+        /**
+         * MalwareIndexStatus
+         * @description The local malware index as the UI and the CLI see it. Optional fields
+         *     are absent when no index has been built yet or the last refresh failed.
+         */
+        MalwareIndexStatus: {
+            /**
+             * @description The stored opt-in setting. False means no download is ever made and
+             *     scans carry only the malware findings another matcher reports.
+             */
+            enabled: boolean;
+            /**
+             * @description The ossf/malicious-packages commit the cached index was built from.
+             * @example 4f9c2a1b7d3e5f60718293a4b5c6d7e8f9012345
+             */
+            sha?: string;
+            /**
+             * Format: date-time
+             * @description When the cached index was built.
+             */
+            built_at?: string;
+            /**
+             * Format: date-time
+             * @description When the daily check last ran, successful or not. It keeps the
+             *     once-a-day budget across restarts.
+             */
+            last_attempt?: string;
+            /** @description Number of malicious-package advisories in the index. */
+            count?: number;
+            /** @description Number of distinct ecosystem/package-name keys in the index. */
+            packages?: number;
+            /**
+             * @description Advisory entries whose version ranges this build cannot evaluate,
+             *     and that carry no explicit version list. They are never matched
+             *     rather than guessed.
+             */
+            unevaluable?: number;
+            /**
+             * @description Why the last refresh failed. The previous index, if any, stays in
+             *     use, so scans keep matching against it.
+             */
+            error?: string;
+        };
+        /** SetMalwareIndexEnabledRequest */
+        SetMalwareIndexEnabledRequest: {
+            /**
+             * @description True opts in to the daily snapshot download and local matching;
+             *     false turns it off and stops every future request.
+             */
+            enabled: boolean;
+        };
+        /**
+         * OSVStatus
+         * @description The OSV.dev online advisory lookup. It is on by default; a missing
+         *     settings file means on.
+         */
+        OSVStatus: {
+            /**
+             * @description False means no request reaches api.osv.dev; package names, versions
+             *     and ecosystems stay on this machine.
+             */
+            enabled: boolean;
+        };
+        /** SetOSVEnabledRequest */
+        SetOSVEnabledRequest: {
+            /**
+             * @description True keeps the online lookup on; false turns it off and stops every
+             *     future request.
              */
             enabled: boolean;
         };
@@ -2432,6 +2633,11 @@ export interface components {
              *     `CWE-<n>` strings. `[]` when the scanner reported none.
              */
             cwe: string[];
+            /**
+             * @description Name of the user rule pack that produced a SAST finding (#205).
+             *     Absent for bundled rules and for every non-SAST finding.
+             */
+            rule_pack?: string;
             status: components["schemas"]["FindingStatus"];
             state?: components["schemas"]["FindingState"];
             /** @description The reason recorded with the decision in `state`. */
@@ -2562,6 +2768,7 @@ export interface components {
             /** @description The step's findings, by id, in ascending order. */
             finding_ids: number[];
             pull_request?: components["schemas"]["FixPlanPullRequest"];
+            verification?: components["schemas"]["FixPlanVerification"];
             max_epss?: components["schemas"]["EPSSScore"];
             /**
              * Format: double
@@ -2691,6 +2898,73 @@ export interface components {
              *     `package.json` or `services/api/go.mod`.
              */
             manifest: string;
+        };
+        /**
+         * FixPlanVerification
+         * @description The outcome of scanning a fix plan pull request's head commit (#207),
+         *     compared with the asset's default-branch scan. Present on a step only
+         *     once a verification was queued. `closed` and `introduced` are meaningful
+         *     only when `status` is `succeeded`; before that they are `0`.
+         */
+        FixPlanVerification: {
+            status: components["schemas"]["ScanStatus"];
+            /**
+             * Format: int64
+             * @description The branch scan the verification queued. It carries the pull
+             *     request's head commit as its ref override, so it never becomes the
+             *     asset's current scan.
+             */
+            scan_id: number;
+            /**
+             * Format: int64
+             * @description The default-branch scan the branch scan is compared with. The diff
+             *     page takes it as its baseline (`?against=<id>`), so "see scan" shows
+             *     the same comparison the counts come from.
+             */
+            base_scan_id: number;
+            /**
+             * @description The pull request branch's commit the scan was queued for, resolved
+             *     on GitHub when the verification started.
+             */
+            head_sha: string;
+            /**
+             * @description Whether some scanner failed during the branch scan. The scan still
+             *     succeeds, but a scanner that did not run reports no findings, so the
+             *     closed count may be overstated.
+             */
+            partial: boolean;
+            /** @description How many of the step's findings the verification asks the scan to close. */
+            promised: number;
+            /** @description How many promised findings the branch scan no longer reports. */
+            closed: number;
+            /**
+             * @description How many vulnerability findings the branch scan reports that the
+             *     default-branch scan did not; `introduced_finding_ids` names them.
+             *     Other finding types (such as outdated packages) are not counted.
+             */
+            introduced: number;
+            /** @description The introduced findings, by id. Empty when there are none. */
+            introduced_finding_ids: number[];
+        };
+        /**
+         * FixPlanVerificationRequest
+         * @description One fix plan step to verify (#207). The three identifiers must match a
+         *     step of the asset's current plan; the step's recorded pull request is
+         *     what gets scanned.
+         */
+        FixPlanVerificationRequest: {
+            /**
+             * @example npm
+             * @example go
+             */
+            ecosystem: string;
+            /** @example lodash */
+            package: string;
+            /**
+             * @description The step's exact target version.
+             * @example 4.17.21
+             */
+            target: string;
         };
         /**
          * Dashboard
@@ -3570,6 +3844,11 @@ export interface components {
          *     writes one row per finding.
          */
         FindingsViewQuery: "grouped" | "single";
+        /**
+         * @description The document format: `json` (the default), `md` or `html`. Any other
+         *     value is rejected with 400.
+         */
+        ReportSnapshotFormatQuery: string;
     };
     requestBodies: never;
     headers: never;
@@ -3770,6 +4049,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EPSSStatus"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            421: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getMalwareIndexStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current local malware index state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MalwareIndexStatus"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            421: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setMalwareIndexEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMalwareIndexEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description The choice was stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MalwareIndexStatus"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            421: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getOSVStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current OSV online lookup state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OSVStatus"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            421: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setOSVEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOSVEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description The choice was stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OSVStatus"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -4521,6 +4906,103 @@ export interface operations {
             500: components["responses"]["Problem"];
             /** @description GitHub failed the request; the detail carries the hint. */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verifyFixPlanPullRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id. */
+                id: components["parameters"]["AssetID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixPlanVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description The verification was queued; its scan runs in the background. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixPlanVerification"];
+                };
+            };
+            /**
+             * @description A field is empty, the asset id is not a positive integer, or no step
+             *     of the current plan matches `ecosystem`, `package` and `target`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            /** @description The asset does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description The step has no recorded pull request to scan, or the asset has no
+             *     succeeded scan to compare the branch against.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            421: components["responses"]["Problem"];
+            /**
+             * @description The asset cannot be verified (not a repository, no GitHub
+             *     connection, unsupported connection kind).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["Problem"];
+            /** @description GitHub failed the request; the detail carries the hint. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description The server was built without the scan pipeline or the GitHub client
+             *     the verification needs.
+             */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6282,6 +6764,59 @@ export interface operations {
                 };
             };
             /** @description `asset_id` is not a positive asset id. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            421: components["responses"]["Problem"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    downloadReportSnapshot: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The document format: `json` (the default), `md` or `html`. Any other
+                 *     value is rejected with 400.
+                 */
+                format?: components["parameters"]["ReportSnapshotFormatQuery"];
+                /** @description Only findings of this asset. */
+                asset_id?: components["parameters"]["AssetIDQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The snapshot as one downloadable document. */
+            200: {
+                headers: {
+                    /**
+                     * @description Attachment with the filename
+                     *     `bastion-report-<YYYYMMDD-HHMM>.<ext>`.
+                     */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                    "text/markdown": string;
+                    "text/html": string;
+                };
+            };
+            /**
+             * @description `format` is not one of `md`, `html` or `json`, or `asset_id` is not
+             *     a positive integer.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;

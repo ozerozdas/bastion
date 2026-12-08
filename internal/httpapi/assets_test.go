@@ -857,6 +857,9 @@ func TestMutationsRequireCSRF(t *testing.T) {
 			body: gen.BulkSetFindingStateRequest{AssetId: asset.Id, Fingerprints: []string{"fp"}, State: gen.FindingStateIgnored, Reason: "r"}},
 		{name: "clear state", method: http.MethodDelete,
 			path: "/api/findings/fp/state?asset_id=" + itoa(asset.Id)},
+		{name: "verify fix plan pull request", method: http.MethodPost,
+			path: "/api/assets/" + itoa(asset.Id) + "/fix-plan/verify",
+			body: gen.FixPlanVerificationRequest{Ecosystem: "npm", Package: "lodash", Target: "4.17.21"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

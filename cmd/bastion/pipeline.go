@@ -47,6 +47,9 @@ type pipelineConfig struct {
 	// Advisories enriches the merged package inventory with external
 	// advisories; nil disables the lookup.
 	Advisories jobs.AdvisoryMatcher
+	// MalwareIndex enriches the merged package inventory with malicious-package
+	// advisories matched locally (#203); nil disables the lookup.
+	MalwareIndex jobs.AdvisoryMatcher
 	// Outdated enriches the package inventory with latest-version findings;
 	// nil disables the lookup.
 	Outdated jobs.OutdatedMatcher
@@ -80,6 +83,7 @@ func newScanManager(cfg pipelineConfig) (*jobs.Manager, error) {
 		Scanners:     cfg.ScannerList,
 		Normalizers:  normalizers,
 		Advisories:   cfg.Advisories,
+		MalwareIndex: cfg.MalwareIndex,
 		Outdated:     cfg.Outdated,
 		EOL:          cfg.EOL,
 		Reachability: cfg.Reachability,
@@ -114,6 +118,17 @@ func newRepoResolver(db *sql.DB, tokens *connections.Service, buildVersion strin
 		owner, name, err := splitRepoRef(asset.Ref)
 		if err != nil {
 			return sources.Target{}, "", err
+		}
+		// A branch scan (#207) fetches one exact commit: the pull request's
+		// head, already resolved by the caller. No token lookup and no second
+		// ResolveSHA call is needed, and scans.ref_override keeps the scan out
+		// of the asset's default-branch state.
+		if asset.RefOverride != "" {
+			if !isCommitSHA(asset.RefOverride) {
+				return sources.Target{}, "", fmt.Errorf("scan: %s: ref override %q is not a 40-character commit SHA",
+					asset.Ref, asset.RefOverride)
+			}
+			return sources.Target{Kind: sources.KindRepo, AssetID: asset.ID, Ref: asset.Ref + "@" + asset.RefOverride}, asset.RefOverride, nil
 		}
 		stored, err := store.LoadAssetTarget(ctx, db, asset.ID)
 		if err != nil {
@@ -284,7 +299,7 @@ const serverScanShutdownGrace = 10 * time.Second
 // scan can never stay queued forever. bus receives the lifecycle events the
 // SSE endpoint streams. trivyDB is the vulnerability DB manager the scans and
 // the /api/trivy-db endpoints share.
-func newServerScanManager(ctx context.Context, db *sql.DB, paths app.Paths, concurrency int, tokens *connections.Service, secretStore secrets.Store, bus jobs.Publisher, trivyDB *trivy.Manager, outdated jobs.OutdatedMatcher, eolLookup jobs.EOLMatcher, reachability jobs.ReachabilityEnricher, sast *opengrep.Service, notify jobs.CompletionListener) (*jobs.Manager, error) {
+func newServerScanManager(ctx context.Context, db *sql.DB, paths app.Paths, concurrency int, tokens *connections.Service, secretStore secrets.Store, bus jobs.Publisher, trivyDB *trivy.Manager, outdated jobs.OutdatedMatcher, eolLookup jobs.EOLMatcher, reachability jobs.ReachabilityEnricher, sast *opengrep.Service, malwareIndex jobs.AdvisoryMatcher, osvSettings *osv.Settings, notify jobs.CompletionListener) (*jobs.Manager, error) {
 	hmacKey, err := secrets.LocalKey(secretStore)
 	if err != nil {
 		// Only secret fingerprints need the key; everything else still works,
@@ -296,6 +311,10 @@ func newServerScanManager(ctx context.Context, db *sql.DB, paths app.Paths, conc
 	if err != nil {
 		return nil, err
 	}
+	advisories := osv.New(version)
+	// The same Settings instance backs /api/osv, so a PUT takes effect on the
+	// next scan without a restart.
+	advisories.Settings = osvSettings
 	manager, err := newScanManager(pipelineConfig{
 		DB: db,
 		// Trivy serializes itself (ADR-001); running adapters one after
@@ -311,8 +330,10 @@ func newServerScanManager(ctx context.Context, db *sql.DB, paths app.Paths, conc
 		Options: scanners.Options{
 			CacheDir: paths.TrivyCacheDir(),
 			HMACKey:  hmacKey,
+			DataDir:  paths.DataDir,
 		},
-		Advisories:   osv.New(version),
+		Advisories:   advisories,
+		MalwareIndex: malwareIndex,
 		Outdated:     outdated,
 		EOL:          eolLookup,
 		Reachability: reachability,
@@ -343,4 +364,21 @@ func stopScanManager(manager *jobs.Manager) {
 	if err := manager.Shutdown(ctx); err != nil {
 		slog.Warn("scan workers did not stop cleanly", "error", err)
 	}
+}
+
+// isCommitSHA reports whether s is a 40-character hexadecimal commit SHA. A
+// branch scan's ref override must already be one: it is a value the GitHub API
+// returned, never a user-supplied branch name.
+func isCommitSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
 }

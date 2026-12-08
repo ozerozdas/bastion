@@ -19,6 +19,7 @@ INSERT INTO findings (
     scanner,
     scanners,
     cwe,
+    rule_pack,
     reachability,
     first_seen_scan_id,
     created_at
@@ -43,22 +44,28 @@ VALUES (
     sqlc.arg(scanner),
     sqlc.arg(scanners),
     sqlc.arg(cwe),
+    sqlc.narg(rule_pack),
     sqlc.narg(reachability),
     sqlc.arg(first_seen_scan_id),
     sqlc.arg(created_at)
 );
 
 -- name: EarliestScanIDForFingerprint :one
--- Earliest scan of the same asset that already carries the fingerprint; 0 when
--- this is its first appearance. The current scan has no row for the
--- fingerprint yet (one finding per fingerprint per scan), so callers can use
--- their own scan id as the fallback.
+-- Earliest default-branch scan of the same asset that already carries the
+-- fingerprint; 0 when this is its first appearance. A branch scan (fix plan
+-- verification, #207) is skipped, so first_seen_scan_id never points at a pull
+-- request's scan. The current scan has no row for the fingerprint yet (one
+-- finding per fingerprint per scan), so callers can use their own scan id as
+-- the fallback.
 SELECT CAST(COALESCE(
     (
-        SELECT scan_id
-        FROM findings
-        WHERE asset_id = sqlc.arg(asset_id) AND fingerprint = sqlc.arg(fingerprint)
-        ORDER BY scan_id
+        SELECT f.scan_id
+        FROM findings f
+        JOIN scans s ON s.id = f.scan_id
+        WHERE f.asset_id = sqlc.arg(asset_id)
+          AND f.fingerprint = sqlc.arg(fingerprint)
+          AND s.ref_override IS NULL
+        ORDER BY f.scan_id
         LIMIT 1
     ),
     0
@@ -101,6 +108,7 @@ SELECT
     f.scanner,
     f.scanners,
     f.cwe,
+    f.rule_pack,
     f.reachability,
     f.first_seen_scan_id,
     CAST(CASE
@@ -211,6 +219,7 @@ SELECT
     f.scanner,
     f.scanners,
     f.cwe,
+    f.rule_pack,
     f.reachability,
     f.first_seen_scan_id,
     CAST(CASE
@@ -243,7 +252,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND (sqlc.narg(asset_id) IS NULL OR f.asset_id = sqlc.narg(asset_id))
   AND (sqlc.narg(fingerprint) IS NULL OR f.fingerprint = sqlc.narg(fingerprint))
@@ -367,7 +380,11 @@ WHERE a.archived_at IS NULL
   AND s.id = (
       SELECT MAX(s2.id)
       FROM scans s2
-      WHERE s2.asset_id = f.asset_id AND s2.status = 'succeeded'
+      WHERE s2.asset_id = f.asset_id
+        AND s2.status = 'succeeded'
+        -- A branch scan (fix plan verification, #207) never shadows the
+        -- default branch's latest scan.
+        AND s2.ref_override IS NULL
   )
   AND (sqlc.narg(asset_id) IS NULL OR f.asset_id = sqlc.narg(asset_id))
   AND (sqlc.narg(fingerprint) IS NULL OR f.fingerprint = sqlc.narg(fingerprint))

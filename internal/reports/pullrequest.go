@@ -193,7 +193,7 @@ func (s *Service) OpenFixPlanPullRequest(ctx context.Context, assetID int64, in 
 		return PullRequestResult{}, fmt.Errorf("reports: list findings for the pull request: %w", err)
 	}
 
-	step, ok := matchStep(rows, ecosystem, pkg, target)
+	step, ok := matchStep(latestFindingInputs(rows), ecosystem, pkg, target)
 	if !ok {
 		return PullRequestResult{}, fmt.Errorf("%w: %s %s to %s is not in the asset's current fix plan", ErrPullRequestStep, ecosystem, pkg, target)
 	}
@@ -363,18 +363,7 @@ func conflictWith(ctx context.Context, client PullRequestClient, owner, name, br
 
 // matchStep rebuilds the plan from the asset's findings and returns the step
 // whose ecosystem, package and target all match the request.
-func matchStep(rows []sqlcdb.ListLatestFindingsRow, ecosystem, pkg, target string) (fixplan.Step, bool) {
-	inputs := make([]fixplan.Input, 0, len(rows))
-	for _, row := range rows {
-		inputs = append(inputs, fixplan.Input{
-			ID:             row.ID,
-			Ecosystem:      row.Ecosystem.String,
-			PackageName:    row.PackageName.String,
-			PackageVersion: row.PackageVersion.String,
-			FixedVersion:   row.FixedVersion.String,
-			Severity:       findings.Severity(row.Severity),
-		})
-	}
+func matchStep(inputs []fixplan.Input, ecosystem, pkg, target string) (fixplan.Step, bool) {
 	plan := fixplan.Build(inputs)
 	for _, step := range plan.Steps {
 		if !strings.EqualFold(step.Ecosystem, ecosystem) {
@@ -386,6 +375,22 @@ func matchStep(rows []sqlcdb.ListLatestFindingsRow, ecosystem, pkg, target strin
 		return step, true
 	}
 	return fixplan.Step{}, false
+}
+
+// latestFindingInputs maps latest-findings rows to the fix plan's inputs.
+func latestFindingInputs(rows []sqlcdb.ListLatestFindingsRow) []fixplan.Input {
+	inputs := make([]fixplan.Input, 0, len(rows))
+	for _, row := range rows {
+		inputs = append(inputs, fixplan.Input{
+			ID:             row.ID,
+			Ecosystem:      row.Ecosystem.String,
+			PackageName:    row.PackageName.String,
+			PackageVersion: row.PackageVersion.String,
+			FixedVersion:   row.FixedVersion.String,
+			Severity:       findings.Severity(row.Severity),
+		})
+	}
+	return inputs
 }
 
 // stepManifest maps the step's findings to the manifest it edits. The scanner

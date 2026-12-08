@@ -128,6 +128,43 @@ describe('parseFindingsSearch', () => {
     expect(parseFindingsSearch({ q: ['cve'] })).toEqual({})
   })
 
+  it('keeps a severity and a type the filters offer', () => {
+    expect(parseFindingsSearch({ severity: 'critical' })).toEqual({
+      severity: 'critical',
+    })
+    expect(parseFindingsSearch({ severity: 'unknown' })).toEqual({
+      severity: 'unknown',
+    })
+    expect(parseFindingsSearch({ type: 'misconfig' })).toEqual({
+      type: 'misconfig',
+    })
+    expect(parseFindingsSearch({ type: 'sast' })).toEqual({ type: 'sast' })
+  })
+
+  it('drops a severity or type the filters cannot offer', () => {
+    expect(parseFindingsSearch({ severity: 'urgent' })).toEqual({})
+    expect(parseFindingsSearch({ severity: 7 })).toEqual({})
+    expect(parseFindingsSearch({ severity: ['high'] })).toEqual({})
+    expect(parseFindingsSearch({ type: 'dependency' })).toEqual({})
+    expect(parseFindingsSearch({ type: 7 })).toEqual({})
+    expect(parseFindingsSearch({ type: ['secret'] })).toEqual({})
+  })
+
+  it('keeps the filters with a view, a project and a page', () => {
+    expect(
+      parseFindingsSearch({ view: 'single', severity: 'high', page: '2' }),
+    ).toEqual({ view: 'single', page: 2, severity: 'high' })
+    expect(
+      parseFindingsSearch({ asset: '7', type: 'secret', size: '100' }),
+    ).toEqual({ asset: 7, size: 100, type: 'secret' })
+  })
+
+  it('drops the list filters on the fix plan tab', () => {
+    expect(
+      parseFindingsSearch({ tab: 'fix-plan', severity: 'critical', type: 'secret' }),
+    ).toEqual({ tab: 'fix-plan' })
+  })
+
   it('caps the search at the length the API accepts', () => {
     expect(parseFindingsSearch({ q: 'a'.repeat(250) })).toEqual({
       q: 'a'.repeat(200),
