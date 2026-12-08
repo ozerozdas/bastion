@@ -250,6 +250,7 @@ Before npm runs, the guard:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--strict` | off | Fail closed when the index is missing or older than `--allow-stale` |
+| `--strict=false` | — | Explicitly opt out of the `CI` fail-closed default for this invocation; a match still blocks |
 | `--allow-stale DUR` | `168h` | How old the index may be before a miss counts as stale |
 | `--offline` | off | Never trigger the background index refresh (also forwarded to npm) |
 | `--no-guard` | off | Run npm unguarded (escape hatch) |
@@ -266,9 +267,11 @@ The fail policy:
   without running npm.
 - A **miss on a fresh, available index** proceeds.
 - A **missing or stale index** warns and proceeds interactively. With
-  `--strict`, or when `CI` is set, it fails closed instead.
+  `--strict`, or when `CI` is set, it fails closed instead. `--strict=false`
+  overrides the `CI` default for this invocation.
 - An **incomplete resolution** warns and proceeds interactively; with
-  `--strict`, or when `CI` is set, it fails closed.
+  `--strict`, or when `CI` is set, it fails closed. `--strict=false` overrides
+  the `CI` default; a malware match still blocks.
 - `--no-guard` proceeds without checking.
 - With nothing to check (for example `bastion guard npm run build` on a machine
   with no installed inventory), the guard proceeds and still reports static
@@ -301,7 +304,8 @@ forwarded unchanged, and bastion's global flags (`--data-dir`, `--cache-dir`,
 `--log-format`, `--log-level`) work both before `guard <pm>` and immediately
 after the manager name. A match always blocks; a missing or stale index, or an
 incomplete resolution, warns and proceeds interactively and fails closed under
-`--strict` or `CI`; a block exits `3` without running the manager.
+`--strict` or `CI`; `--strict=false` overrides the `CI` default (never a match);
+a block exits `3` without running the manager.
 
 **pnpm, Yarn and bun** read a node project like npm. A bare install resolves the
 project's lockfile pins plus the `package.json` dependencies the lockfile does

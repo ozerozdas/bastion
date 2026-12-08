@@ -141,6 +141,10 @@ type Options struct {
 	Strict bool
 	// CI applies the CI default, which is also fail-closed.
 	CI bool
+	// NoStrict is an explicit --strict=false: it turns off the CI default
+	// for this invocation without changing the environment. A known match
+	// still blocks.
+	NoStrict bool
 	// StaleAfter is how old the cached index may be before a miss counts as
 	// stale. Zero means DefaultStaleAfter.
 	StaleAfter time.Duration
@@ -331,6 +335,7 @@ func Check(ctx context.Context, deps Deps, req Request) (Result, error) {
 		Incomplete: incomplete,
 		Strict:     req.Options.Strict,
 		CI:         req.Options.CI,
+		NoStrict:   req.Options.NoStrict,
 	})
 	result.Verdict.Signals = signals
 	return result, nil

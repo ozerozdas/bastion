@@ -332,7 +332,8 @@ func guardPMHelp(pm string) string {
 			"packages or a git/path argument is reported as incomplete, never guessed.\n\n"
 	}
 	long += "Guard flags must come before the " + pm + " command:\n" +
-		"  --strict             fail closed on a missing or stale index\n" +
+		"  --strict             fail closed on a missing or stale index, and in CI\n" +
+		"  --strict=false       opt out of the CI default for this invocation (a match still blocks)\n" +
 		"  --allow-stale <dur>  staleness threshold for a miss (default 168h)\n" +
 		"  --offline            never trigger the background index refresh\n" +
 		"  --no-guard           run " + pm + " unguarded (escape hatch)\n" +
@@ -348,6 +349,7 @@ func guardPMHelp(pm string) string {
 // guardShimOptions are the per-invocation shim flags. None is stored state.
 type guardShimOptions struct {
 	strict     bool
+	noStrict   bool
 	staleAfter time.Duration
 	offline    bool
 	noGuard    bool
@@ -469,6 +471,10 @@ func parseGuardShimArgsFor(pm string, args []string) (opts guardShimOptions, for
 			switch name {
 			case "--strict":
 				opts.strict = enabled
+				// An explicit --strict=false is the CI opt-out: it disables
+				// the CI default without clearing the CI environment, which
+				// the package manager would otherwise inherit.
+				opts.noStrict = !enabled
 			case "--offline":
 				opts.offline = enabled
 				// npm has its own --offline, so M1 kept the guard flag in
@@ -619,6 +625,7 @@ func runGuardPM(ctx context.Context, pm string, deps guardNPMDeps, shim guardShi
 		Options: guard.Options{
 			Strict:     shim.strict,
 			CI:         deps.ci,
+			NoStrict:   shim.noStrict,
 			StaleAfter: shim.staleAfter,
 			NoGuard:    shim.noGuard,
 			Check:      shim.check,

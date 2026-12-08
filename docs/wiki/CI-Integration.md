@@ -80,8 +80,8 @@ steps:
 |---|---|---|
 | `version` | `v0.7.0` | bastion release to install; the archive is checked against its `checksums.txt` |
 | `pm` | `npm` | Package manager or executor to guard |
-| `command` | `ci` | Whitespace-separated arguments passed to the manager |
-| `strict` | `"true"` | `"false"` downgrades a missing/stale index or an incomplete resolution to a warning; a known malware match still blocks |
+| `command` | `ci` | Whitespace-separated arguments passed to the manager; must not start with `-` |
+| `strict` | `"true"` | `"false"` passes `--strict=false`, downgrading a missing/stale index or an incomplete resolution to a warning; a known malware match still blocks |
 | `allow-stale` | `168h` | How old the cached index may be before a miss counts as unchecked |
 | `cache` | `"true"` | Cache the built malware index between runs, keyed weekly |
 
@@ -92,13 +92,18 @@ writes, so the opt-in semantics are unchanged — it enables the index for **tha
 temporary data directory only** and touches no setting on the runner or your machine.
 It then caches the index weekly, runs `bastion guard refresh` (bounded at ten
 minutes) so the strict step has an index, and finally runs
-`bastion guard <pm> --strict --allow-stale <dur> <command>`.
+`bastion guard <pm> [--strict|--strict=false] --allow-stale <dur> -- <command>`.
+The `--` ends the guard's flags, so a command argument that starts with `-` reaches
+the package manager instead of being read as a guard flag; a first command token that
+starts with `-` is rejected outright, since that is a caller error rather than a
+manager command.
 
-`strict: "false"` drops `--strict` and clears `CI` for the guard step: the guard
-treats `CI=true` as fail-closed on its own, so clearing it is what makes the opt-out
-take effect inside GitHub Actions. A package that matches the malware index still
-blocks — the opt-out only downgrades a missing/stale index and an incomplete
-resolution from failure to a warning.
+`strict: "false"` passes `--strict=false` instead of setting `--strict`: the guard
+treats `CI=true` as fail-closed on its own, so the explicit flag is what turns that
+default off for this invocation. The environment is never changed, so `npm`, `pnpm`
+and `yarn` still see `CI=true` and keep their CI lockfile behaviour. A package that
+matches the malware index still blocks — the opt-out only downgrades a missing/stale
+index and an incomplete resolution from failure to a warning.
 
 This adds **no new network destination**: `refresh` uses the existing
 `ossf/malicious-packages` snapshot calls listed in [Network Calls](Network-Calls.md).
