@@ -253,6 +253,9 @@ func Check(ctx context.Context, deps Deps, req Request) (Result, error) {
 	resolution := Resolve(req.PM, req.Dir, req.Args)
 	result.Command = resolution.Command
 	result.Unresolved = resolution.Unresolved
+	// A resolver can meet an advisory signal while reading the command line or
+	// a requirements file (an alternate package index, for example).
+	result.Verdict.Signals = append(result.Verdict.Signals, resolution.Signals...)
 	incomplete = resolution.Incomplete
 	for _, spec := range resolution.Specs {
 		result.Specs = append(result.Specs, ResolvedSpec{

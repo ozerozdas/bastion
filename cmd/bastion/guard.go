@@ -40,9 +40,11 @@ func newGuardCmd(opts *rootOptions) *cobra.Command {
 	return cmd
 }
 
-// guardManagers are the package managers and executors the shim supports. The
-// Python ones (pip, uv, pipx, uvx) are a later milestone.
-var guardManagers = []string{"npm", "pnpm", "yarn", "bun", "npx", "bunx"}
+// guardManagers are the package managers and executors the shim supports.
+var guardManagers = []string{
+	"npm", "pnpm", "yarn", "bun", "npx", "bunx",
+	"pip", "uv", "pipx", "uvx",
+}
 
 // newGuardInventoryCmd lists the VS Code-family extensions and the MCP servers
 // configured on this machine, each with its malware-index match.
@@ -159,6 +161,28 @@ func guardPMHelp(pm string) string {
 		long += "The package " + pm + " would fetch and run is matched against the local\n" +
 			"malware index. An unknown option, no package, several packages or a\n" +
 			"git/path argument is reported as incomplete, never guessed.\n\n"
+	case "pip":
+		long += "The packages " + pm + " would install are matched against the local malware\n" +
+			"index. -r/--requirement files are read recursively within a budget; a -c\n" +
+			"constraint file is read but never treated as an install; and a local\n" +
+			"project argument contributes the dependencies its pyproject.toml declares.\n" +
+			"Without a lockfile the transitive set is unchecked, so the resolution is\n" +
+			"reported as incomplete. `python -m pip` bypasses the shim.\n\n"
+	case "uv":
+		long += "The packages " + pm + " would install are matched against the local malware\n" +
+			"index. `uv pip install` follows pip's grammar; `uv add` checks its named\n" +
+			"packages plus the full transitive set uv.lock pins; `uv sync` reads uv.lock.\n" +
+			"A missing or unreadable lockfile, or one that pins nothing, is reported as\n" +
+			"incomplete. `uv run` in a project syncs it, so it is checked like `uv sync`\n" +
+			"(not with --no-sync or --no-project), plus --with packages and a script's\n" +
+			"inline (PEP 723) dependencies. `uv venv --seed` checks pip, setuptools and\n" +
+			"wheel. `uv lock` installs nothing and proceeds.\n\n"
+	case "pipx", "uvx":
+		long += "The package " + pm + " would install or run is matched against the local\n" +
+			"malware index. pipx install/upgrade/inject check the packages they name;\n" +
+			"`pipx run` and `uvx` check the one package they run, through the same\n" +
+			"resolver the MCP inventory uses. An unknown option, no package, several\n" +
+			"packages or a git/path argument is reported as incomplete, never guessed.\n\n"
 	}
 	long += "Guard flags must come before the " + pm + " command:\n" +
 		"  --strict             fail closed on a missing or stale index\n" +

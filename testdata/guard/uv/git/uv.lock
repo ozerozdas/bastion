@@ -1,0 +1,11 @@
+version = 1
+
+[[package]]
+name = "fixture-app"
+version = "0.1.0"
+source = { editable = "." }
+
+[[package]]
+name = "gitpkg"
+version = "0.1.0"
+source = { git = "https://example.invalid/gitpkg?rev=abc" }
