@@ -17,13 +17,20 @@ import {
 import { scansQuery } from '../api/scans'
 import { EmptyState } from '../components/empty-state'
 import {
+  ContainersIcon,
+  ProjectsIcon,
+  ReportsIcon,
+} from '../components/icons'
+import {
   SecurityNewsRecommendation,
   SecurityNewsSection,
 } from '../components/security-news'
 import { BandHeader, BandSummary } from '../components/page-band'
+import { SidePanel } from '../components/side-panel'
 import { Badge } from '../components/ui/badge'
 import { Button, buttonVariants } from '../components/ui/button'
 import { InfoTip } from '../components/ui/info-tip'
+import { SeverityDonut } from '../components/severity-donut'
 import {
   getStartedState,
   isCliStepDone,
@@ -38,6 +45,7 @@ import {
   setPreference,
   subscribePreferences,
 } from '../lib/preferences'
+import { storedLayout, subscribeAppearance } from '../lib/theme'
 import { formatDateTime, relativeTime } from '../lib/time'
 
 /** typeLabels maps the API's type keys to the words shown in the UI. */
@@ -77,6 +85,12 @@ export function DashboardPage() {
   const dismissed = useSyncExternalStore(subscribePreferences, () =>
     isGetStartedDismissed(window.localStorage),
   )
+  // Quick actions and the severity donut are Rail-only (#226); Classic keeps
+  // the dashboard exactly as it was.
+  const layout = useSyncExternalStore(subscribeAppearance, storedLayout)
+  // In Rail the four detail cards collapse into summary buttons; this is the
+  // one whose full component is open in the side panel.
+  const [panel, setPanel] = useState<DashboardPanel | null>(null)
 
   // The checklist reads only data these three queries already return; while one
   // is still loading the card waits rather than flashing open steps.
@@ -143,6 +157,7 @@ export function DashboardPage() {
       <>
         {band()}
         <div className="flex flex-col gap-6">
+          {layout === 'rail' ? <QuickActions /> : null}
           {checklist?.visible === true ? (
             <GetStartedStrip
               state={checklist}
@@ -175,11 +190,18 @@ export function DashboardPage() {
   }
 
   const names = assetNames(data.last_scans, data.top_assets)
+  const panelTitles: Record<DashboardPanel, string> = {
+    riskiest: t('dashboard.riskiest.title'),
+    types: t('dashboard.byType.title'),
+    trend: t('dashboard.trend.title'),
+    scans: t('dashboard.lastScans.title'),
+  }
 
   return (
     <>
       {band(<LatestScan scans={data.last_scans} />)}
       <div className="flex flex-col gap-6">
+        {layout === 'rail' ? <QuickActions /> : null}
         {checklist?.visible === true ? (
           <GetStartedStrip
             state={checklist}
@@ -187,16 +209,323 @@ export function DashboardPage() {
             onCliDone={markCliStep}
           />
         ) : null}
-        <RiskSummary totals={data.totals_by_severity} />
-        <RiskiestProjects assets={data.top_assets} />
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <FindingsByType totals={data.totals_by_type} />
-          <Trend trends={data.trend} names={names} />
-        </div>
-        <LastScans scans={data.last_scans} />
+        {layout === 'rail' ? (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <RiskSummary totals={data.totals_by_severity} />
+            <section
+              aria-labelledby="severity-mix-heading"
+              className={`${CARD} flex flex-col gap-4`}
+            >
+              <SectionHeading
+                id="severity-mix-heading"
+                title={t('dashboard.donut.title')}
+              />
+              <SeverityDonut totals={data.totals_by_severity} />
+            </section>
+          </div>
+        ) : (
+          <RiskSummary totals={data.totals_by_severity} />
+        )}
+        {layout === 'rail' ? (
+          <SummaryGrid
+            topAssets={data.top_assets}
+            totalsByType={data.totals_by_type}
+            trends={data.trend}
+            names={names}
+            scans={data.last_scans}
+            onOpen={setPanel}
+          />
+        ) : (
+          <>
+            <RiskiestProjects assets={data.top_assets} />
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <FindingsByType totals={data.totals_by_type} />
+              <Trend trends={data.trend} names={names} />
+            </div>
+            <LastScans scans={data.last_scans} />
+          </>
+        )}
         <SecurityNewsSection />
       </div>
+      {layout === 'rail' && panel !== null ? (
+        <SidePanel
+          title={panelTitles[panel]}
+          onClose={() => setPanel(null)}
+        >
+          {panel === 'riskiest' ? (
+            <RiskiestProjects assets={data.top_assets} />
+          ) : null}
+          {panel === 'types' ? (
+            <FindingsByType totals={data.totals_by_type} />
+          ) : null}
+          {panel === 'trend' ? (
+            <Trend trends={data.trend} names={names} />
+          ) : null}
+          {panel === 'scans' ? <LastScans scans={data.last_scans} /> : null}
+        </SidePanel>
+      ) : null}
     </>
+  )
+}
+
+/** DashboardPanel is the summary whose full card is open in the side panel. */
+type DashboardPanel = 'riskiest' | 'types' | 'trend' | 'scans'
+
+/**
+ * SummaryGrid is the Rail dashboard's compact bottom half: four equal-height
+ * buttons, each one key figure and a short preview, opening the full card in a
+ * side panel so the page keeps its totals without four long tables.
+ */
+function SummaryGrid({
+  topAssets,
+  totalsByType,
+  trends,
+  names,
+  scans,
+  onOpen,
+}: {
+  topAssets: AssetRisk[]
+  totalsByType: TypeTotals
+  trends: AssetTrend[]
+  names: Map<number, string>
+  scans: LastScan[]
+  onOpen: (panel: DashboardPanel) => void
+}) {
+  return (
+    <div className="grid auto-rows-fr grid-cols-1 gap-3 md:grid-cols-2">
+      <RiskiestSummary assets={topAssets} onOpen={() => onOpen('riskiest')} />
+      <TypesSummary totals={totalsByType} onOpen={() => onOpen('types')} />
+      <TrendSummary
+        trends={trends}
+        names={names}
+        onOpen={() => onOpen('trend')}
+      />
+      <ScansSummary scans={scans} onOpen={() => onOpen('scans')} />
+    </div>
+  )
+}
+
+/** SummaryCard is the shared button frame; its title is also its accessible name. */
+function SummaryCard({
+  title,
+  onOpen,
+  children,
+}: {
+  title: string
+  onOpen: () => void
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={title}
+      onClick={onOpen}
+      className="flex h-full w-full flex-col gap-2 rounded-card border border-border-subtle bg-surface px-4 py-3.5 text-left transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    >
+      <span className="text-[0.8125rem] font-semibold">{title}</span>
+      {children}
+    </button>
+  )
+}
+
+/** SummaryFigure is the card's one number, with what it counts beside it. */
+function SummaryFigure({ value, label }: { value: ReactNode; label: string }) {
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums">
+        {value}
+      </span>
+      <span className="text-xs text-muted">{label}</span>
+    </span>
+  )
+}
+
+/** SummaryRows holds the preview lines under a figure. */
+function SummaryRows({ children }: { children: ReactNode }) {
+  return (
+    <span className="mt-auto flex flex-col gap-1 text-xs text-muted">
+      {children}
+    </span>
+  )
+}
+
+/** SummaryRow is one name and its number, both on one line. */
+function SummaryRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <span className="flex items-baseline justify-between gap-3">
+      <span className="truncate">{label}</span>
+      <span className="shrink-0 tabular-nums">{value}</span>
+    </span>
+  )
+}
+
+/** SummaryEmpty reuses a full card's empty text in the compact version. */
+function SummaryEmpty({ text }: { text: string }) {
+  return <span className="text-xs text-muted">{text}</span>
+}
+
+/** RiskiestSummary previews the top three projects by score. */
+function RiskiestSummary({
+  assets,
+  onOpen,
+}: {
+  assets: AssetRisk[]
+  onOpen: () => void
+}) {
+  const t = useT()
+  const lead = assets[0]
+  return (
+    <SummaryCard title={t('dashboard.riskiest.title')} onOpen={onOpen}>
+      {lead === undefined ? (
+        <SummaryEmpty text={t('dashboard.riskiest.empty')} />
+      ) : (
+        <>
+          <SummaryFigure
+            value={lead.score}
+            label={t('dashboard.column.score')}
+          />
+          <SummaryRows>
+            {assets.slice(0, 3).map((asset) => (
+              <SummaryRow
+                key={asset.asset_id}
+                label={asset.display_name}
+                value={asset.score}
+              />
+            ))}
+          </SummaryRows>
+        </>
+      )}
+    </SummaryCard>
+  )
+}
+
+/** TypesSummary previews the three largest finding types with a thin bar each. */
+function TypesSummary({
+  totals,
+  onOpen,
+}: {
+  totals: TypeTotals
+  onOpen: () => void
+}) {
+  const t = useT()
+  const rows = typeLabels
+    .map((row) => ({ ...row, count: totals[row.key] }))
+    .filter((row) => row.count > 0)
+    .sort((a, b) => b.count - a.count)
+  const lead = rows[0]
+  const max = Math.max(1, ...rows.map((row) => row.count))
+  return (
+    <SummaryCard title={t('dashboard.byType.title')} onOpen={onOpen}>
+      {lead === undefined ? (
+        <SummaryEmpty text={t('dashboard.byType.empty')} />
+      ) : (
+        <>
+          <SummaryFigure value={lead.count} label={t(lead.labelKey)} />
+          <SummaryRows>
+            {rows.slice(0, 3).map((row) => (
+              <span key={row.key} className="flex items-center gap-2">
+                <span className="w-32 shrink-0 truncate">
+                  {t(row.labelKey)}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="h-1 flex-1 rounded-full bg-hover"
+                >
+                  <span
+                    className="block h-1 rounded-full bg-accent/60"
+                    style={{ width: `${String((row.count / max) * 100)}%` }}
+                  />
+                </span>
+                <span className="shrink-0 tabular-nums">{row.count}</span>
+              </span>
+            ))}
+          </SummaryRows>
+        </>
+      )}
+    </SummaryCard>
+  )
+}
+
+/** TrendSummary previews the open critical+high total and the three projects driving it. */
+function TrendSummary({
+  trends,
+  names,
+  onOpen,
+}: {
+  trends: AssetTrend[]
+  names: Map<number, string>
+  onOpen: () => void
+}) {
+  const t = useT()
+  if (trends.length === 0) {
+    return (
+      <SummaryCard title={t('dashboard.trend.title')} onOpen={onOpen}>
+        <SummaryEmpty text={t('dashboard.trend.empty')} />
+      </SummaryCard>
+    )
+  }
+  const rows = trends
+    .map((trend) => ({
+      asset_id: trend.asset_id,
+      name:
+        names.get(trend.asset_id) ??
+        t('asset.fallback', { id: trend.asset_id }),
+      count: trend.scans.at(-1)?.critical_high_open ?? 0,
+    }))
+    .sort((a, b) => b.count - a.count)
+  const total = rows.reduce((sum, row) => sum + row.count, 0)
+  return (
+    <SummaryCard title={t('dashboard.trend.title')} onOpen={onOpen}>
+      <SummaryFigure value={total} label={t('dashboard.donut.open')} />
+      <SummaryRows>
+        {rows.slice(0, 3).map((row) => (
+          <SummaryRow key={row.asset_id} label={row.name} value={row.count} />
+        ))}
+      </SummaryRows>
+    </SummaryCard>
+  )
+}
+
+/** ScansSummary previews how many projects last succeeded or failed, then the newest three. */
+function ScansSummary({
+  scans,
+  onOpen,
+}: {
+  scans: LastScan[]
+  onOpen: () => void
+}) {
+  const t = useT()
+  const succeeded = scans.filter((scan) => scan.status === 'succeeded').length
+  const failed = scans.filter((scan) => scan.status === 'failed').length
+  // ISO timestamps sort as strings; a scan without one finishes last.
+  const latest = [...scans]
+    .sort((a, b) => (b.finished_at ?? '').localeCompare(a.finished_at ?? ''))
+    .slice(0, 3)
+  return (
+    <SummaryCard title={t('dashboard.lastScans.title')} onOpen={onOpen}>
+      <SummaryFigure
+        value={`${String(succeeded)} / ${String(failed)}`}
+        label={`${t('scanStatus.succeeded')} / ${t('scanStatus.failed')}`}
+      />
+      <SummaryRows>
+        {latest.map((scan) => {
+          const status = statusView[scan.status]
+          return (
+            <span key={scan.asset_id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">
+                {scan.display_name}
+              </span>
+              <Badge tone={status.tone}>{t(status.labelKey)}</Badge>
+              <span className="shrink-0 text-faint tabular-nums">
+                {scan.finished_at
+                  ? relativeTime(scan.finished_at)
+                  : t('dashboard.notFinished')}
+              </span>
+            </span>
+          )
+        })}
+      </SummaryRows>
+    </SummaryCard>
   )
 }
 
@@ -224,6 +553,78 @@ export function LatestScan({ scans }: { scans: LastScan[] }) {
 
 // Same frame as RiskSummary so every dashboard block reads as its own card.
 const CARD = 'rounded-card border border-border-subtle bg-surface px-4 py-3.5'
+
+/**
+ * quickActions are the Rail dashboard's four shortcuts. The colour is the tile
+ * tint only; labels come from the nav so the row and the sidebar agree.
+ */
+const quickActions = [
+  {
+    to: '/findings',
+    labelKey: 'nav.findings',
+    icon: ReportsIcon,
+    color: 'var(--b-critical)',
+  },
+  {
+    to: '/repositories',
+    labelKey: 'nav.repositories',
+    icon: ProjectsIcon,
+    color: 'var(--b-accent)',
+  },
+  {
+    to: '/containers',
+    labelKey: 'nav.containers',
+    icon: ContainersIcon,
+    color: 'var(--b-low)',
+  },
+  {
+    to: '/reports',
+    labelKey: 'nav.reports',
+    icon: ReportsIcon,
+    color: 'var(--b-medium)',
+  },
+] as const
+
+/** QuickActions is the Rail-only row of large icon shortcuts near the top. */
+function QuickActions() {
+  const t = useT()
+  return (
+    <section
+      aria-labelledby="quick-actions-heading"
+      className="flex flex-col gap-2.5"
+    >
+      <h2
+        id="quick-actions-heading"
+        className="text-[0.8125rem] font-semibold"
+      >
+        {t('dashboard.quickActions')}
+      </h2>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {quickActions.map((action) => (
+          <Link
+            key={action.to}
+            to={action.to}
+            className="group flex flex-col items-center justify-center gap-2.5 rounded-card border border-border-subtle bg-surface px-3 py-4 text-center transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <span
+              aria-hidden="true"
+              className="grid size-11 place-items-center rounded-full"
+              style={{
+                background: `color-mix(in oklab, ${action.color} 16%, transparent)`,
+                color: action.color,
+              }}
+            >
+              <action.icon width={20} height={20} />
+            </span>
+            <span className="text-[0.8125rem] font-medium">
+              {t(action.labelKey)}
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 /** SectionHeading names a block and carries its secondary explanation. */
 function SectionHeading({
@@ -394,13 +795,13 @@ function GetStartedStepLink({
 function RiskSummary({ totals }: { totals: SeverityTotals }) {
   const t = useT()
   const total = openFindingTotal(totals)
-  const rows = [
+  const rows = ([
     { key: 'critical', count: totals.critical, label: t('severity.critical'), mark: 'bg-critical', strong: true },
     { key: 'high', count: totals.high, label: t('severity.high'), mark: 'bg-high', strong: true },
     { key: 'medium', count: totals.medium, label: t('severity.medium'), mark: 'bg-medium', strong: false },
     { key: 'low', count: totals.low, label: t('severity.low'), mark: 'bg-low', strong: false },
     { key: 'unknown', count: totals.unknown, label: t('severity.unknown'), mark: 'bg-border-strong', strong: false },
-  ].filter((r) => r.key !== 'unknown' || r.count > 0)
+  ] as const).filter((r) => r.key !== 'unknown' || r.count > 0)
   return (
     <section
       aria-labelledby="severity-heading"
@@ -430,21 +831,28 @@ function RiskSummary({ totals }: { totals: SeverityTotals }) {
         </div>
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-5 lg:w-[34rem]">
           {rows.map((r) => (
-            <li
-              key={r.key}
-              className={`flex flex-col gap-1.5 rounded-md px-3 py-2.5 ${r.strong ? 'bg-hover' : ''}`}
-            >
-              <span
-                className={`leading-none tabular-nums ${
-                  r.strong ? 'text-[1.5rem] font-semibold' : 'text-[1.125rem] font-medium text-muted'
+            <li key={r.key}>
+              {/* Every tile opens the list filtered to its severity; a zero
+                  count still links to the empty filtered list. */}
+              <Link
+                to="/findings"
+                search={{ severity: r.key }}
+                className={`flex h-full flex-col gap-1.5 rounded-md px-3 py-2.5 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  r.strong ? 'bg-hover hover:bg-border-subtle' : ''
                 }`}
               >
-                {r.count}
-              </span>
-              <span className="flex items-center gap-1.5 text-xs text-muted">
-                <span aria-hidden="true" className={`size-1.5 rounded-full ${r.mark}`} />
-                {r.label}
-              </span>
+                <span
+                  className={`leading-none tabular-nums ${
+                    r.strong ? 'text-[1.5rem] font-semibold' : 'text-[1.125rem] font-medium text-muted'
+                  }`}
+                >
+                  {r.count}
+                </span>
+                <span className="flex items-center gap-1.5 text-xs text-muted">
+                  <span aria-hidden="true" className={`size-1.5 rounded-full ${r.mark}`} />
+                  {r.label}
+                </span>
+              </Link>
             </li>
           ))}
         </ul>
@@ -478,24 +886,30 @@ function FindingsByType({ totals }: { totals: TypeTotals }) {
       ) : (
         <ul className="flex flex-col gap-2.5">
           {rows.map((row) => (
-            <li key={row.key} className="flex flex-col gap-1">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="flex items-baseline gap-2 text-[0.8125rem]">
-                  {t(row.labelKey)}
-                  {row.key === 'license' ? (
-                    <span className="text-xs text-faint">
-                      {t('dashboard.byType.informational')}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-xs text-muted tabular-nums">{row.count}</span>
-              </div>
-              <div aria-hidden="true" className="h-1 w-full rounded-full bg-hover">
-                <div
-                  className="h-1 rounded-full bg-accent/60"
-                  style={{ width: `${String((row.count / max) * 100)}%` }}
-                />
-              </div>
+            <li key={row.key}>
+              <Link
+                to="/findings"
+                search={{ type: row.key }}
+                className="-mx-2 flex flex-col gap-1 rounded-md px-2 py-1 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="flex items-baseline gap-2 text-[0.8125rem]">
+                    {t(row.labelKey)}
+                    {row.key === 'license' ? (
+                      <span className="text-xs text-faint">
+                        {t('dashboard.byType.informational')}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-xs text-muted tabular-nums">{row.count}</span>
+                </div>
+                <div aria-hidden="true" className="h-1 w-full rounded-full bg-hover">
+                  <div
+                    className="h-1 rounded-full bg-accent/60"
+                    style={{ width: `${String((row.count / max) * 100)}%` }}
+                  />
+                </div>
+              </Link>
             </li>
           ))}
         </ul>

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test, watch } from './fixtures'
+import { expect, navLink, test, watch } from './fixtures'
 
 const localImages = [
   {
@@ -87,7 +87,7 @@ test('Connections shows a Docker status card and links to Containers', async ({
   })
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Connections', exact: true }).click()
+  await navLink(page, 'Connections').click()
   await page.getByRole('tab', { name: 'Registry' }).click()
 
   // The card is status only: badge, reached host, image count, link out.
@@ -143,13 +143,13 @@ test('Containers shows a tracked image scan and its findings link', async ({
 
   await page.goto(server.url)
   // Image assets stay off the Repositories page and out of its count.
-  await page.getByRole('link', { name: 'Repositories', exact: true }).click()
+  await navLink(page, 'Repositories').click()
   await expect(
     page.getByRole('heading', { name: 'No repositories yet' }),
   ).toBeVisible()
 
   // The badge counts tracked image assets, not local daemon images.
-  await page.getByRole('link', { name: 'Containers, 1' }).click()
+  await navLink(page, 'Containers, 1').click()
 
   const row = page.getByRole('row').filter({ hasText: 'alpine:3.20' })
   await expect(row.getByText('succeeded', { exact: true })).toBeVisible()
@@ -175,7 +175,7 @@ test('Containers explains when no Docker daemon is available', async ({
   await fakeDockerApi(page, false)
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Containers', exact: true }).click()
+  await navLink(page, 'Containers').click()
 
   await expect(
     page.getByRole('heading', { name: 'No Docker daemon found' }),
@@ -185,7 +185,7 @@ test('Containers explains when no Docker daemon is available', async ({
   ).toBeVisible()
 
   // Connections still hides its Docker card, and AWS stays.
-  await page.getByRole('link', { name: 'Connections', exact: true }).click()
+  await navLink(page, 'Connections').click()
   await page.getByRole('tab', { name: 'Registry' }).click()
   // Without a daemon the card stays, muted.
   await expect(page.getByText('not connected', { exact: true })).toBeVisible()
@@ -213,7 +213,7 @@ test('Containers removes a tracked image after confirming', async ({
   )
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Containers, 1' }).click()
+  await navLink(page, 'Containers, 1').click()
 
   const row = page.getByRole('row').filter({ hasText: 'alpine:3.20' })
   await row.getByRole('button', { name: 'Actions for alpine:3.20' }).click()
@@ -301,7 +301,7 @@ test('an untracked image is tracked by linking or scheduling it', async ({
   })
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Containers' }).click()
+  await navLink(page, 'Containers').click()
 
   const row = page.getByRole('row').filter({ hasText: 'nginx:latest' })
   await row.getByRole('button', { name: 'Actions for nginx:latest' }).click()

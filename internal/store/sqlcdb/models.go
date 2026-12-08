@@ -67,6 +67,7 @@ type Finding struct {
 	Scanners        string
 	Reachability    sql.NullString
 	CWE             string
+	RulePack        sql.NullString
 }
 
 type FindingRule struct {
@@ -109,6 +110,20 @@ type FixPlanPullRequest struct {
 	CreatedAt string
 }
 
+type FixPlanVerification struct {
+	ID                   int64
+	AssetID              int64
+	Ecosystem            string
+	Package              string
+	Target               string
+	PullNumber           int64
+	HeadSha              string
+	BaseScanID           int64
+	ScanID               int64
+	PromisedFingerprints string
+	CreatedAt            string
+}
+
 type LicencePolicy struct {
 	ID        int64
 	AssetID   sql.NullInt64
@@ -135,14 +150,15 @@ type Preference struct {
 }
 
 type Scan struct {
-	ID         int64
-	AssetID    int64
-	TargetRef  sql.NullString
-	Status     string
-	Trigger    string
-	StartedAt  sql.NullString
-	FinishedAt sql.NullString
-	Error      sql.NullString
+	ID          int64
+	AssetID     int64
+	TargetRef   sql.NullString
+	Status      string
+	Trigger     string
+	StartedAt   sql.NullString
+	FinishedAt  sql.NullString
+	Error       sql.NullString
+	RefOverride sql.NullString
 }
 
 type ScannerRun struct {

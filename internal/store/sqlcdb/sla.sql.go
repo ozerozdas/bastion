@@ -48,7 +48,10 @@ WITH latest AS (
     SELECT s.asset_id, MAX(s.id) AS scan_id
     FROM scans s
     JOIN assets a ON a.id = s.asset_id
-    WHERE a.archived_at IS NULL AND s.status = 'succeeded'
+    WHERE a.archived_at IS NULL
+      AND s.status = 'succeeded'
+      -- A branch scan (fix plan verification, #207) is not the asset's state.
+      AND s.ref_override IS NULL
     GROUP BY s.asset_id
 ),
 seen AS (
@@ -62,6 +65,7 @@ seen AS (
     JOIN assets a ON a.id = f.asset_id
     WHERE a.archived_at IS NULL
       AND s.status = 'succeeded'
+      AND s.ref_override IS NULL
       AND (?2 IS NULL OR f.asset_id = ?2)
       -- Keep the rows whose scan can belong to a fix inside the window: the
       -- last appearance itself finished in the window, or a later succeeded
@@ -74,6 +78,8 @@ seen AS (
               FROM scans s2
               WHERE s2.asset_id = f.asset_id
                 AND s2.status = 'succeeded'
+                -- Only a default-branch scan shows a finding is still absent.
+                AND s2.ref_override IS NULL
                 AND s2.id > f.scan_id
                 AND s2.finished_at IS NOT NULL
                 AND s2.finished_at >= CAST(?1 AS TEXT)
@@ -97,6 +103,8 @@ candidates AS (
         FROM scans s2
         WHERE s2.asset_id = se.asset_id
           AND s2.status = 'succeeded'
+          -- Only a default-branch scan shows a finding is still absent.
+          AND s2.ref_override IS NULL
           AND s2.id > se.last_seen_scan_id
           AND s2.finished_at IS NOT NULL
           AND s2.finished_at >= CAST(?1 AS TEXT)
@@ -112,6 +120,8 @@ fixed AS (
             FROM scans s2
             WHERE s2.asset_id = se.asset_id
               AND s2.status = 'succeeded'
+              -- A branch scan cannot be the scan a deadline was met on.
+              AND s2.ref_override IS NULL
               AND s2.id > se.last_seen_scan_id
         ) AS fix_scan_id
     FROM candidates se
@@ -235,7 +245,10 @@ JOIN (
     SELECT s.asset_id, MAX(s.id) AS scan_id
     FROM scans s
     JOIN assets a ON a.id = s.asset_id
-    WHERE a.archived_at IS NULL AND s.status = 'succeeded'
+    WHERE a.archived_at IS NULL
+      AND s.status = 'succeeded'
+      -- A branch scan (fix plan verification, #207) is not the asset's state.
+      AND s.ref_override IS NULL
     GROUP BY s.asset_id
 ) latest ON latest.asset_id = f.asset_id AND latest.scan_id = f.scan_id
 LEFT JOIN finding_states st

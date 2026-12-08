@@ -18,6 +18,7 @@ export const fontFamilyPreference = 'bastion-font-family'
 export const fontSizePreference = 'bastion-font-size'
 export const languagePreference = 'bastion-language'
 export const widthPreference = 'bastion-width'
+export const layoutPreference = 'bastion-layout'
 export const cliDonePreference = 'bastion:get-started:cli-done'
 export const dismissedPreference = 'bastion:get-started:dismissed'
 
@@ -28,6 +29,7 @@ export const preferenceKeys = [
   fontSizePreference,
   languagePreference,
   widthPreference,
+  layoutPreference,
   cliDonePreference,
   dismissedPreference,
 ] as const

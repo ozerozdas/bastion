@@ -3,12 +3,26 @@
 The left navigation has four sections: Dashboard, Findings, Projects (with **Projects |
 Scans** tabs) and Connections.
 
-## Sidebar
+## Layout
 
-The footer of the sidebar reports the vulnerability DB. When it is missing, **Download
-(~1.7 GB)** fetches it in the background — or the first scan that needs it starts the same
-download — and the line shows progress (a scan-started download says so). A failed
-download shows the error and a **Retry** button. Opening the UI only reads the status;
+Configuration → Appearance has two separate choices: the **Layout** and the **Color
+theme**. Any layout works with any color theme.
+
+- **Rail** (the default) — a narrow rail of large icons on the left, named by a tooltip
+  on hover or focus, and a top bar with search (⌘K / Ctrl+K), status pills and the
+  light/dark toggle. On a wide screen only the page panel scrolls; the frame stays put.
+- **Classic** — the wide sidebar with labelled sections, search and the status cards in
+  its footer.
+
+Below 1024px both layouts use the same slide-out menu.
+
+## Vulnerability DB status
+
+The Rail layout shows the vulnerability DB as a pill in the top bar; the Classic layout
+shows it in the sidebar footer. When the DB is missing, **Download (~1.7 GB)** fetches it
+in the background — or the first scan that needs it starts the same download — and the
+status shows progress. A failed download shows the error and a **Retry** button. In the
+Rail layout, click the pill to open these actions. Opening the UI only reads the status;
 nothing is downloaded until you ask or a scan runs.
 
 ## Dashboard
@@ -86,6 +100,18 @@ The **Schedule** column sets a project to **Off**, **Daily** or **Weekly**. Sche
 only while `bastion serve` is open. A scan missed while bastion was closed runs once at the
 next start, and notifications work as they do for any other scan. Scheduled scans appear
 in the scan history with the `ui` trigger.
+
+### Verify a fix
+
+On a fix plan step with an open pull request, **Verify** scans the pull request's head
+commit and compares it with the project's latest scan. The step then shows
+**Closes N of M promised findings**, and warns with a link to the branch scan when the
+upgrade introduced new findings. The step stays in the plan until the change is merged and
+rescanned; a verification scan never replaces the project's latest scan.
+
+Verify makes no new network call: it looks up the branch head and downloads that commit's
+tarball, the same two GitHub calls a repository scan already makes. Closing the pull
+request without merging drops the verification with it.
 
 ## Reports
 

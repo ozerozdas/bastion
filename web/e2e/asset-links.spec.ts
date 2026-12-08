@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test, watch, type Server } from './fixtures'
+import { expect, navLink, test, watch, type Server } from './fixtures'
 
 const imageRef = 'acme/api:1.2.3'
 
@@ -115,7 +115,7 @@ test('Containers shows the linked repository and unlinks it', async ({ page, ser
   await fakeAssetsApi(page, linked)
 
   await openSession(page, server)
-  await page.getByRole('link', { name: 'Containers' }).click()
+  await navLink(page, 'Containers').click()
 
   const row = page.getByRole('row').filter({ hasText: imageRef })
   await expect(row.getByText('acme/api', { exact: true })).toBeVisible()
@@ -145,7 +145,7 @@ test('Containers links an image to a repository by hand', async ({ page, server 
   await fakeAssetsApi(page, linked)
 
   await openSession(page, server)
-  await page.getByRole('link', { name: 'Containers' }).click()
+  await navLink(page, 'Containers').click()
 
   const row = page.getByRole('row').filter({ hasText: imageRef })
   await row.getByRole('button', { name: `Actions for ${imageRef}` }).click()
@@ -173,7 +173,7 @@ test('Repositories shows the images linked to a repository', async ({ page, serv
   await fakeAssetsApi(page, linked)
 
   await openSession(page, server)
-  await page.getByRole('link', { name: 'Repositories' }).click()
+  await navLink(page, 'Repositories').click()
 
   const row = page.getByRole('row').filter({ hasText: 'acme/api' })
   // The images cell is a count; the names are one hover away.

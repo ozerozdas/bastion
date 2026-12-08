@@ -119,6 +119,17 @@ func newRepoResolver(db *sql.DB, tokens *connections.Service, buildVersion strin
 		if err != nil {
 			return sources.Target{}, "", err
 		}
+		// A branch scan (#207) fetches one exact commit: the pull request's
+		// head, already resolved by the caller. No token lookup and no second
+		// ResolveSHA call is needed, and scans.ref_override keeps the scan out
+		// of the asset's default-branch state.
+		if asset.RefOverride != "" {
+			if !isCommitSHA(asset.RefOverride) {
+				return sources.Target{}, "", fmt.Errorf("scan: %s: ref override %q is not a 40-character commit SHA",
+					asset.Ref, asset.RefOverride)
+			}
+			return sources.Target{Kind: sources.KindRepo, AssetID: asset.ID, Ref: asset.Ref + "@" + asset.RefOverride}, asset.RefOverride, nil
+		}
 		stored, err := store.LoadAssetTarget(ctx, db, asset.ID)
 		if err != nil {
 			return sources.Target{}, "", fmt.Errorf("scan: %w", err)
@@ -319,6 +330,7 @@ func newServerScanManager(ctx context.Context, db *sql.DB, paths app.Paths, conc
 		Options: scanners.Options{
 			CacheDir: paths.TrivyCacheDir(),
 			HMACKey:  hmacKey,
+			DataDir:  paths.DataDir,
 		},
 		Advisories:   advisories,
 		MalwareIndex: malwareIndex,
@@ -352,4 +364,21 @@ func stopScanManager(manager *jobs.Manager) {
 	if err := manager.Shutdown(ctx); err != nil {
 		slog.Warn("scan workers did not stop cleanly", "error", err)
 	}
+}
+
+// isCommitSHA reports whether s is a 40-character hexadecimal commit SHA. A
+// branch scan's ref override must already be one: it is a value the GitHub API
+// returned, never a user-supplied branch name.
+func isCommitSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
 }

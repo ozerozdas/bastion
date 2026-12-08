@@ -1,0 +1,21 @@
+[
+  {
+    "identifier": { "id": "evil.publisher" },
+    "version": "2.0.0",
+    "relativeLocation": "evil.publisher-2.0.0",
+    "location": { "path": "/fixture/.vscode/extensions/evil.publisher-2.0.0" },
+    "metadata": { "source": "gallery" }
+  },
+  {
+    "identifier": { "id": "clean.ext" },
+    "version": "1.2.3",
+    "relativeLocation": "clean.ext-1.2.3",
+    "metadata": { "source": "gallery" }
+  },
+  {
+    "identifier": { "id": "disabled.ext" },
+    "version": "1.0.0",
+    "relativeLocation": "disabled.ext-1.0.0",
+    "metadata": { "disabled": true }
+  }
+]

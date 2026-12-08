@@ -441,9 +441,11 @@ export function DataTableRow({
   cardMode?: boolean
   children: ReactNode
 }) {
+  // Rail tints a checked row; Classic ignores the attribute in CSS.
   return (
     <tr
       role={cardMode ? 'row' : undefined}
+      data-selected={selection?.checked === true ? '' : undefined}
       tabIndex={onActivate ? 0 : undefined}
       onClick={onActivate}
       onKeyDown={

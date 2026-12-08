@@ -10,7 +10,7 @@ it on.
 
 | Destination | When | Why |
 |---|---|---|
-| `mirror.gcr.io/aquasec/trivy-db`, `ghcr.io/aquasecurity/trivy-db` | **Download** in the sidebar, or the first scan that needs it; then on DB refresh | Vulnerability advisories (~1.7 GB first time) |
+| `mirror.gcr.io/aquasec/trivy-db`, `ghcr.io/aquasecurity/trivy-db` | **Download** in the top bar (sidebar in the Classic layout), or the first scan that needs it; then on DB refresh | Vulnerability advisories (~1.7 GB first time) |
 | `mirror.gcr.io/aquasec/trivy-java-db`, `ghcr.io/aquasecurity/trivy-java-db` | Scans with Java artifacts | Maps `.jar` files to artifacts |
 | `mirror.gcr.io/aquasec/trivy-checks:2` | Misconfiguration scanning | IaC checks bundle (~2.6 MB) |
 | `api.osv.dev` | Scans with a non-empty package inventory, while the online lookup is on (default) | Package advisories, including `MAL-` malware. Sends package name, version and ecosystem only, with `User-Agent: bastion/<version>`; off under **Configuration > Modules** means no request |
@@ -24,10 +24,16 @@ it on.
 GitHub is contacted in the background only by the daily release check and, once you turn
 the local malware index on, by its daily snapshot check; every other scan, discovery and
 download call happens on your action. Opening the UI does not download the vulnerability
-DB: it arrives when you press **Download** in the sidebar or when a scan needs it. Request
-URLs are never logged (private-repo redirects carry a short-lived token). The release check
+DB: it arrives when you press **Download** (top bar, or sidebar in the Classic layout) or
+when a scan needs it. Request URLs are never logged (private-repo redirects carry a short-lived token). The release check
 is disabled by `BASTION_NO_UPDATE_CHECK=1`, in CI, and in `dev` builds, whatever the stored
 choice.
+
+The install-time guard (`bastion guard`) adds no destination: it reads local files and the
+cached index, and a shim invocation never waits on the network — at most it starts the
+same daily-budgeted background refresh, which never blocks the install. `bastion guard
+refresh` — the command the guard GitHub Action runs before its strict step — makes exactly
+the two `ossf/malicious-packages` snapshot calls above, only once the index is enabled.
 
 ## The local server
 

@@ -1,0 +1,11 @@
+{
+  "name": "guard-yarn-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "direct": "^2.0.0",
+    "evil-dep": "6.6.6",
+    "manifest-only": "0.3.0",
+    "unpinned-range": "^1.0.0"
+  }
+}

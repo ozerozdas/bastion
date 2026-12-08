@@ -96,6 +96,9 @@ func (s *Service) FixPlan(ctx context.Context, assetID int64) (fixplan.Plan, err
 	// Attach the pull requests bastion already opened (#47). This is best
 	// effort: a GitHub failure never fails the plan read.
 	s.attachPullRequests(ctx, asset, &plan)
+	// Attach each step's recorded verification and its counts (#207). Also best
+	// effort: a failed diff leaves the status and no counts.
+	s.attachVerifications(ctx, asset, &plan)
 	return plan, nil
 }
 

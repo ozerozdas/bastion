@@ -76,6 +76,45 @@ func TestScanScheduleMigrationDownUp(t *testing.T) {
 	}
 }
 
+// TestRulePackMigrationDownUp proves the #205 rule_pack column round trips.
+func TestRulePackMigrationDownUp(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "bastion.db")
+	db, err := sql.Open(Driver, dataSourceName(path))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("ping database: %v", err)
+	}
+
+	provider, err := newProvider(db)
+	if err != nil {
+		t.Fatalf("new provider: %v", err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("migrate up: %v", err)
+	}
+	if !columnExists(ctx, t, db, "findings", "rule_pack") {
+		t.Fatal("rule_pack missing after Up")
+	}
+
+	if _, err := provider.DownTo(ctx, 15); err != nil {
+		t.Fatalf("migrate down to 15: %v", err)
+	}
+	if columnExists(ctx, t, db, "findings", "rule_pack") {
+		t.Fatal("rule_pack still present after Down")
+	}
+
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("migrate up again: %v", err)
+	}
+	if !columnExists(ctx, t, db, "findings", "rule_pack") {
+		t.Fatal("rule_pack missing after re-Up")
+	}
+}
+
 // columnExists reports whether table has column.
 func columnExists(ctx context.Context, t *testing.T, db *sql.DB, table, column string) bool {
 	t.Helper()

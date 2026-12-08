@@ -1,0 +1,18 @@
+{
+  "name": "guard-hooks-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "preinstall": "node setup.js",
+    "postinstall": "node postinstall.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "left-pad": "1.0.0",
+    "from-git": "github:user/repo",
+    "from-shorthand": "user/repo#v1.2.3",
+    "from-tarball": "https://example.test/pkg.tgz",
+    "local-tarball": "file:./vendor/pkg.tgz",
+    "local-link": "file:../sibling"
+  }
+}

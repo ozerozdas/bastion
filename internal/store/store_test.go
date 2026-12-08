@@ -42,6 +42,7 @@ func TestOpenRunsMigrations(t *testing.T) {
 		"finding_states",
 		"findings",
 		"fix_plan_pull_requests",
+		"fix_plan_verifications",
 		"licence_policy",
 		"packages",
 		"preferences",
@@ -77,8 +78,8 @@ func TestOpenRunsMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationVersion: %v", err)
 	}
-	if version != 14 {
-		t.Fatalf("schema version = %d, want 14", version)
+	if version != 16 {
+		t.Fatalf("schema version = %d, want 16", version)
 	}
 }
 
@@ -123,8 +124,8 @@ func TestOpenIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationVersion: %v", err)
 	}
-	if version != 14 {
-		t.Fatalf("schema version after re-open = %d, want 14", version)
+	if version != 16 {
+		t.Fatalf("schema version after re-open = %d, want 16", version)
 	}
 }
 

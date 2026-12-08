@@ -331,10 +331,10 @@ Goal: **retire the biggest technical risk** (Trivy + Gitleaks as libraries insid
 - OSSF malicious-packages feed (opt-in), deduplicated with OSV malware findings
 - `bastion report`: coverage, findings, decisions and policy snapshot
 - User rule packs for Opengrep and IaC checks
-- Git history secret scanning (opt-in)
 - Fix verification: rescan the upgrade PR branch and diff
 - MCP agent workflow recipes
-- Spike: JS/TS reachability. Design note: install-time guard against malicious packages
+- Spike: JS/TS reachability. Install-time guard: `bastion guard` for npm, pnpm, yarn, bun, npx, bunx, pip, uv, pipx and uvx, an inventory of editor extensions and MCP servers, and a guard GitHub Action (design: `docs/design/install-guard.md`)
+- Full git-history secret scanning moved to the backlog (#57)
 
 ### Phase 7 — Team without a server (v0.8)
 - ADR: triage decisions and policy live in the repository under `.bastion/`; git history is the audit trail

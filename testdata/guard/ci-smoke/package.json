@@ -1,0 +1,9 @@
+{
+  "name": "bastion-guard-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Benign fixture for the guard CI smoke job: one dependency with no install scripts.",
+  "dependencies": {
+    "is-number": "7.0.0"
+  }
+}

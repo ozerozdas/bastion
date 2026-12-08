@@ -636,6 +636,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/{id}/fix-plan/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan a fix plan pull request's head commit.
+         * @description Verification (#207) scans the head commit of the pull request recorded
+         *     for one fix plan step, as a branch scan, and compares that scan with the
+         *     asset's current default-branch scan. The result answers how many of the
+         *     step's promised findings the pull request closes and what it introduces
+         *     on the way.
+         *
+         *     The verification queues a scan, so it answers `202`: the outcome appears
+         *     on the step's `verification` in `GET /api/assets/{id}/fix-plan` once the
+         *     scan finishes. `ecosystem`, `package` and `target` must match a step of
+         *     the asset's current fix plan exactly; bastion recomputes the plan and
+         *     never trusts a client-supplied branch or commit. The step must already
+         *     have a recorded pull request, since that is what gets scanned.
+         */
+        post: operations["verifyFixPlanPullRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}/link": {
         parameters: {
             query?: never;
@@ -2602,6 +2633,11 @@ export interface components {
              *     `CWE-<n>` strings. `[]` when the scanner reported none.
              */
             cwe: string[];
+            /**
+             * @description Name of the user rule pack that produced a SAST finding (#205).
+             *     Absent for bundled rules and for every non-SAST finding.
+             */
+            rule_pack?: string;
             status: components["schemas"]["FindingStatus"];
             state?: components["schemas"]["FindingState"];
             /** @description The reason recorded with the decision in `state`. */
@@ -2732,6 +2768,7 @@ export interface components {
             /** @description The step's findings, by id, in ascending order. */
             finding_ids: number[];
             pull_request?: components["schemas"]["FixPlanPullRequest"];
+            verification?: components["schemas"]["FixPlanVerification"];
             max_epss?: components["schemas"]["EPSSScore"];
             /**
              * Format: double
@@ -2861,6 +2898,73 @@ export interface components {
              *     `package.json` or `services/api/go.mod`.
              */
             manifest: string;
+        };
+        /**
+         * FixPlanVerification
+         * @description The outcome of scanning a fix plan pull request's head commit (#207),
+         *     compared with the asset's default-branch scan. Present on a step only
+         *     once a verification was queued. `closed` and `introduced` are meaningful
+         *     only when `status` is `succeeded`; before that they are `0`.
+         */
+        FixPlanVerification: {
+            status: components["schemas"]["ScanStatus"];
+            /**
+             * Format: int64
+             * @description The branch scan the verification queued. It carries the pull
+             *     request's head commit as its ref override, so it never becomes the
+             *     asset's current scan.
+             */
+            scan_id: number;
+            /**
+             * Format: int64
+             * @description The default-branch scan the branch scan is compared with. The diff
+             *     page takes it as its baseline (`?against=<id>`), so "see scan" shows
+             *     the same comparison the counts come from.
+             */
+            base_scan_id: number;
+            /**
+             * @description The pull request branch's commit the scan was queued for, resolved
+             *     on GitHub when the verification started.
+             */
+            head_sha: string;
+            /**
+             * @description Whether some scanner failed during the branch scan. The scan still
+             *     succeeds, but a scanner that did not run reports no findings, so the
+             *     closed count may be overstated.
+             */
+            partial: boolean;
+            /** @description How many of the step's findings the verification asks the scan to close. */
+            promised: number;
+            /** @description How many promised findings the branch scan no longer reports. */
+            closed: number;
+            /**
+             * @description How many vulnerability findings the branch scan reports that the
+             *     default-branch scan did not; `introduced_finding_ids` names them.
+             *     Other finding types (such as outdated packages) are not counted.
+             */
+            introduced: number;
+            /** @description The introduced findings, by id. Empty when there are none. */
+            introduced_finding_ids: number[];
+        };
+        /**
+         * FixPlanVerificationRequest
+         * @description One fix plan step to verify (#207). The three identifiers must match a
+         *     step of the asset's current plan; the step's recorded pull request is
+         *     what gets scanned.
+         */
+        FixPlanVerificationRequest: {
+            /**
+             * @example npm
+             * @example go
+             */
+            ecosystem: string;
+            /** @example lodash */
+            package: string;
+            /**
+             * @description The step's exact target version.
+             * @example 4.17.21
+             */
+            target: string;
         };
         /**
          * Dashboard
@@ -4802,6 +4906,103 @@ export interface operations {
             500: components["responses"]["Problem"];
             /** @description GitHub failed the request; the detail carries the hint. */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verifyFixPlanPullRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id. */
+                id: components["parameters"]["AssetID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixPlanVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description The verification was queued; its scan runs in the background. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixPlanVerification"];
+                };
+            };
+            /**
+             * @description A field is empty, the asset id is not a positive integer, or no step
+             *     of the current plan matches `ecosystem`, `package` and `target`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            /** @description The asset does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description The step has no recorded pull request to scan, or the asset has no
+             *     succeeded scan to compare the branch against.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            421: components["responses"]["Problem"];
+            /**
+             * @description The asset cannot be verified (not a repository, no GitHub
+             *     connection, unsupported connection kind).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["Problem"];
+            /** @description GitHub failed the request; the detail carries the hint. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description The server was built without the scan pipeline or the GitHub client
+             *     the verification needs.
+             */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

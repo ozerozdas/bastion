@@ -8,7 +8,7 @@ branding:
 inputs:
   version:
     description: bastion release to install (a tag such as v0.6.0). Pin it; the archive is checked against the release's checksums.txt.
-    default: v0.6.1
+    default: v0.7.0
   path:
     description: Directory to scan.
     default: .
@@ -45,6 +45,10 @@ runs:
         VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+        if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::version must be a release tag such as v0.7.0, got \"$VERSION\""
+          exit 1
+        fi
         case "${RUNNER_OS}-${RUNNER_ARCH}" in
           Linux-X64) target=linux_amd64 ;;
           Linux-ARM64) target=linux_arm64 ;;

@@ -37,7 +37,7 @@ export function BandFrame({ children }: { children: ReactNode }) {
 }
 
 const titleClass =
-  'min-w-0 max-w-full truncate text-2xl font-semibold tracking-tight focus:outline-none'
+  'band-title min-w-0 max-w-full truncate text-2xl font-semibold tracking-tight focus:outline-none'
 
 /**
  * BandSummary is the title row of a band: the page title, small inline meta
@@ -67,7 +67,7 @@ export function BandSummary({
   heading?: 'h1' | 'h2' | 'none'
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="band-summary flex flex-col gap-1">
       {above}
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div className="flex min-w-0 flex-col gap-1">
@@ -109,7 +109,7 @@ export type BandMetaItem = {
 /** BandMeta renders compact inline items, separated by a middle dot. */
 export function BandMeta({ items }: { items: readonly BandMetaItem[] }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+    <div className="band-meta flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
       {items.map((item, index) => (
         <Fragment key={item.key}>
           {index > 0 ? (
@@ -134,7 +134,7 @@ export function BandHeader({ children }: { children: ReactNode }) {
   return (
     <PageBand>
       <BandFrame>
-        <div className="pt-4 pb-3">{children}</div>
+        <div className="band-head pt-4 pb-3">{children}</div>
       </BandFrame>
     </PageBand>
   )

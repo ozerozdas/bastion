@@ -197,6 +197,9 @@ type Asset struct {
 	Kind        sources.TargetKind
 	Ref         string
 	DisplayName string
+	// RefOverride is the commit a branch scan records instead of resolving the
+	// asset's default branch (#207). Empty means a normal scan.
+	RefOverride string
 }
 
 // ResolveFunc turns an asset into a fetchable target and the resolved ref that
@@ -373,6 +376,14 @@ func defaultResolve(_ context.Context, asset Asset) (sources.Target, string, err
 // ctx only bounds the database calls; the scan itself runs on the manager's
 // context so it survives the request that started it.
 func (m *Manager) Enqueue(ctx context.Context, assetID int64, trigger string) (int64, error) {
+	return m.EnqueueRef(ctx, assetID, trigger, "")
+}
+
+// EnqueueRef is Enqueue for a scan of one explicit commit: the branch scan a
+// fix plan verification runs (#207). ref lands in scans.ref_override, which
+// keeps the scan out of every "asset's current scan" query, and the resolver
+// fetches that commit instead of the default branch. An empty ref is Enqueue.
+func (m *Manager) EnqueueRef(ctx context.Context, assetID int64, trigger, ref string) (int64, error) {
 	if trigger == "" {
 		return 0, errors.New("jobs: enqueue: trigger is required")
 	}
@@ -389,6 +400,10 @@ func (m *Manager) Enqueue(ctx context.Context, assetID int64, trigger string) (i
 	}
 	scan, err := m.queries.CreateScan(ctx, sqlcdb.CreateScanParams{
 		AssetID: assetID,
+		RefOverride: sql.NullString{
+			String: ref,
+			Valid:  ref != "",
+		},
 		Status:  statusQueued,
 		Trigger: trigger,
 	})
@@ -405,6 +420,7 @@ func (m *Manager) Enqueue(ctx context.Context, assetID int64, trigger string) (i
 		Kind:        sources.TargetKind(asset.Kind),
 		Ref:         asset.Ref,
 		DisplayName: asset.DisplayName,
+		RefOverride: ref,
 	})
 	if err := m.startJob(job); err != nil {
 		// Shutdown started between the check above and here. Record the row

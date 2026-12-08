@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "env": { "FIXTURE_SECRET": "never-read-this-token" }
+    },
+    "local-tool": {
+      "command": "/usr/local/bin/mytool",
+      "args": ["--stdio"]
+    }
+  }
+}

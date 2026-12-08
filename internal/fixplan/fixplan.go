@@ -100,6 +100,40 @@ type Step struct {
 	// PullRequest is the pull request bastion already opened for this step.
 	// Nil means none is recorded, so the UI offers the action again.
 	PullRequest *PullRequest
+	// Verification is what the pull request's head commit scan found against
+	// the default-branch scan (#207). Nil means the step was never verified.
+	Verification *Verification
+}
+
+// Verification is the outcome of scanning a fix plan pull request's head
+// commit (#207). It answers how much of the step's promise the pull request
+// keeps and what it introduces on the way.
+type Verification struct {
+	// Status is the branch scan's status: queued, running, succeeded, failed
+	// or canceled. Only a succeeded scan has counts.
+	Status string
+	// ScanID is the branch scan the counts come from.
+	ScanID int64
+	// BaseScanID is the default-branch scan that scan is compared with. The
+	// diff page takes it as its baseline, so "see scan" shows the comparison
+	// the counts come from.
+	BaseScanID int64
+	// Partial reports that some scanner failed during the branch scan. The scan
+	// still succeeded, but a scanner that did not run reports no findings, so
+	// Closed may be overstated.
+	Partial bool
+	// HeadSHA is the commit the pull request branch pointed at when the
+	// verification was queued.
+	HeadSHA string
+	// Promised is how many of the step's findings the verification asked the
+	// scan to close.
+	Promised int
+	// Closed is how many promised findings the branch scan no longer reports.
+	Closed int
+	// Introduced is how many findings the branch scan reports that the
+	// default-branch scan did not; IntroducedFindingIDs names them.
+	Introduced           int
+	IntroducedFindingIDs []int64
 }
 
 // NoFix is a package whose open findings no upgrade closes.

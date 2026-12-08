@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, test, watch } from './fixtures'
+import { expect, navLink, test, watch } from './fixtures'
 
 const registry = '143709573002.dkr.ecr.eu-central-1.amazonaws.com'
 const digest =
@@ -133,7 +133,7 @@ test('Containers adds and scans an ECR tag by its digest', async ({
   )
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Containers', exact: true }).click()
+  await navLink(page, 'Containers').click()
 
   await expect(
     page.getByRole('tab', { name: 'AWS (prod)', exact: true }),
@@ -175,7 +175,7 @@ test('Containers hints at Connections when no AWS connection exists', async ({
   await fakeConnectionsApi(page, [])
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Containers', exact: true }).click()
+  await navLink(page, 'Containers').click()
 
   await expect(page.getByText('No AWS connection yet.', { exact: false })).toBeVisible()
   await expect(
@@ -217,7 +217,7 @@ test('Containers groups orphaned ECR images and archives one', async ({
 
   await page.goto(server.url)
   // The sidebar badge adds the asset count to the link's accessible name.
-  await page.getByRole('link', { name: /^Containers/ }).click()
+  await navLink(page, /^Containers/).click()
 
   await expect(
     page.getByRole('tab', { name: 'Orphaned', exact: true }),
@@ -256,7 +256,7 @@ test('Containers tabs switch sources and live in the URL', async ({
   )
 
   await page.goto(server.url)
-  await page.getByRole('link', { name: 'Containers', exact: true }).click()
+  await navLink(page, 'Containers').click()
 
   const origin = new URL(page.url()).origin
   const dockerTab = page.getByRole('tab', { name: 'Docker', exact: true })

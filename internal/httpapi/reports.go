@@ -273,6 +273,71 @@ func openPullRequestProblem(s *Server, err error) (gen.OpenFixPlanPullRequestRes
 	}, nil
 }
 
+// VerifyFixPlanPullRequest implements gen.StrictServerInterface (#207). It only
+// queues the branch scan; the outcome appears on the step's verification in
+// GET /api/assets/{id}/fix-plan. The service recomputes the plan, refuses a
+// target it did not produce, and reads the recorded pull request itself, so no
+// client-supplied branch or commit is ever used.
+func (s *Server) VerifyFixPlanPullRequest(ctx context.Context, request gen.VerifyFixPlanPullRequestRequestObject) (gen.VerifyFixPlanPullRequestResponseObject, error) {
+	if s.reports == nil {
+		return gen.VerifyFixPlanPullRequest500ApplicationProblemPlusJSONResponse{
+			Body: newProblem(http.StatusInternalServerError, "Internal Server Error", reportsUnavailable),
+		}, nil
+	}
+	if request.Body == nil {
+		return gen.VerifyFixPlanPullRequest400ApplicationProblemPlusJSONResponse(
+			newProblem(http.StatusBadRequest, "Bad Request", "the request body is required"),
+		), nil
+	}
+
+	verification, err := s.reports.OpenFixPlanVerification(ctx, int64(request.Id), reports.VerificationInput{
+		Ecosystem: request.Body.Ecosystem,
+		Package:   request.Body.Package,
+		Target:    request.Body.Target,
+	})
+	if err != nil {
+		return verifyFixPlanProblem(s, err)
+	}
+	return gen.VerifyFixPlanPullRequest202JSONResponse(*fixPlanVerificationResponse(&verification)), nil
+}
+
+// verifyFixPlanProblem maps the service's verification errors onto the
+// endpoint's problem responses.
+func verifyFixPlanProblem(s *Server, err error) (gen.VerifyFixPlanPullRequestResponseObject, error) {
+	switch {
+	case errors.Is(err, reports.ErrInvalid), errors.Is(err, reports.ErrPullRequestStep):
+		return gen.VerifyFixPlanPullRequest400ApplicationProblemPlusJSONResponse(
+			newProblem(http.StatusBadRequest, "Bad Request", err.Error()),
+		), nil
+	case errors.Is(err, reports.ErrNotFound):
+		return gen.VerifyFixPlanPullRequest404ApplicationProblemPlusJSONResponse(
+			newProblem(http.StatusNotFound, "Not Found", err.Error()),
+		), nil
+	case errors.Is(err, reports.ErrVerificationNoPullRequest), errors.Is(err, reports.ErrConflict):
+		return gen.VerifyFixPlanPullRequest409ApplicationProblemPlusJSONResponse(
+			newProblem(http.StatusConflict, "Conflict", err.Error()),
+		), nil
+	case errors.Is(err, reports.ErrPullRequestUnsupported):
+		return gen.VerifyFixPlanPullRequest422ApplicationProblemPlusJSONResponse(
+			newProblem(http.StatusUnprocessableEntity, "Unprocessable Content", err.Error()),
+		), nil
+	case errors.Is(err, connections.ErrUpstream):
+		s.log.Warn("verify fix plan pull request: GitHub call failed", "error", err)
+		return gen.VerifyFixPlanPullRequest502ApplicationProblemPlusJSONResponse(
+			newProblem(http.StatusBadGateway, "Bad Gateway", connections.Hint(err)),
+		), nil
+	case errors.Is(err, reports.ErrVerificationUnavailable):
+		return gen.VerifyFixPlanPullRequest503ApplicationProblemPlusJSONResponse(
+			newProblem(http.StatusServiceUnavailable, "Service Unavailable", err.Error()),
+		), nil
+	}
+	s.log.Error("verify fix plan pull request", "error", err)
+	return gen.VerifyFixPlanPullRequest500ApplicationProblemPlusJSONResponse{
+		Body: newProblem(http.StatusInternalServerError, "Internal Server Error",
+			"could not verify the fix plan pull request; see the server log"),
+	}, nil
+}
+
 // GetDashboard implements gen.StrictServerInterface.
 func (s *Server) GetDashboard(ctx context.Context, _ gen.GetDashboardRequestObject) (gen.GetDashboardResponseObject, error) {
 	if s.reports == nil {
@@ -546,6 +611,7 @@ func findingResponse(finding reports.Finding) gen.Finding {
 		Scanner:         finding.Scanner,
 		Scanners:        finding.Scanners,
 		Cwe:             finding.CWE,
+		RulePack:        stringPointer(finding.RulePack),
 		Status:          gen.FindingStatus(finding.Status),
 		State:           findingStatePointer(finding.State),
 		Reason:          stringPointer(finding.Reason),
@@ -619,6 +685,7 @@ func fixPlanResponse(plan fixplan.Plan) gen.FixPlan {
 				State:  gen.FixPlanPullRequestState(step.PullRequest.State),
 			}
 		}
+		out.Verification = fixPlanVerificationResponse(step.Verification)
 		steps = append(steps, out)
 	}
 
@@ -638,6 +705,30 @@ func fixPlanResponse(plan fixplan.Plan) gen.FixPlan {
 	}
 
 	return gen.FixPlan{Steps: steps, NoFix: noFix}
+}
+
+// fixPlanVerificationResponse maps a step's recorded verification onto the API
+// shape. Nil stays absent, which is what a step that was never verified
+// reports. The introduced ids are always an array, never null.
+func fixPlanVerificationResponse(verification *fixplan.Verification) *gen.FixPlanVerification {
+	if verification == nil {
+		return nil
+	}
+	ids := verification.IntroducedFindingIDs
+	if ids == nil {
+		ids = []int64{}
+	}
+	return &gen.FixPlanVerification{
+		Status:               gen.ScanStatus(verification.Status),
+		ScanId:               verification.ScanID,
+		BaseScanId:           verification.BaseScanID,
+		Partial:              verification.Partial,
+		HeadSha:              verification.HeadSHA,
+		Promised:             verification.Promised,
+		Closed:               verification.Closed,
+		Introduced:           verification.Introduced,
+		IntroducedFindingIds: ids,
+	}
 }
 
 // epssScorePointer maps an optional domain score onto the API shape. Nil stays

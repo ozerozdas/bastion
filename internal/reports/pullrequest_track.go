@@ -89,6 +89,17 @@ func (s *Service) attachPullRequests(ctx context.Context, asset sqlcdb.Asset, pl
 			slog.Warn("could not delete a closed fix plan pull request",
 				"id", records[i].ID, "error", err)
 		}
+		// The verification belonged to the pull request that closed without
+		// merging, so it is forgotten with it (#207).
+		if err := sqlcdb.New(s.db).DeleteFixPlanVerification(ctx, sqlcdb.DeleteFixPlanVerificationParams{
+			AssetID:   records[i].AssetID,
+			Ecosystem: records[i].Ecosystem,
+			Package:   records[i].Package,
+			Target:    records[i].Target,
+		}); err != nil {
+			slog.Warn("could not delete a closed fix plan verification",
+				"asset", records[i].AssetID, "error", err)
+		}
 	}
 }
 
