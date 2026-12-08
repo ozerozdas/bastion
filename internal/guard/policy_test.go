@@ -96,6 +96,24 @@ func TestDecide(t *testing.T) {
 			wantReason:  "fail closed",
 		},
 		{
+			name:        "an explicit --strict=false opts out of the CI default",
+			input:       PolicyInput{Checks: 1, CI: true, NoStrict: true},
+			wantProceed: true,
+			wantReason:  "could not check",
+		},
+		{
+			name:        "--strict=false still blocks a match in CI",
+			input:       PolicyInput{Matches: match, Checks: 1, CI: true, NoStrict: true},
+			wantBlocked: true,
+			wantReason:  "match",
+		},
+		{
+			name:        "--strict=false downgrades an incomplete resolution in CI",
+			input:       PolicyInput{Incomplete: true, CI: true, NoStrict: true},
+			wantProceed: true,
+			wantReason:  "incomplete",
+		},
+		{
 			name:        "stale index proceeds interactively",
 			input:       PolicyInput{Checks: 1, Checked: true, Stale: true},
 			wantProceed: true,

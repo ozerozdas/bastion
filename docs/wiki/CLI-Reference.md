@@ -9,6 +9,7 @@ bastion scan    --path DIR | --repo owner/name[@ref]
 bastion report  [--format md|html|json] [--asset ID]
 bastion doctor  [--json]
 bastion guard inventory [--format json|table] [--extensions-root DIR]
+bastion guard refresh [--format table|json]
 bastion guard npm [--strict] [--allow-stale DUR] [--offline] [--no-guard]
                   [--check] [--format table|json] <npm args…>
 bastion guard pnpm|yarn|bun|npx|bunx
@@ -165,6 +166,29 @@ the JSON): an entry that did not match is then reported as `stale` instead of
 the UI to match entries. Exit code `0` is a completed report, `1` an error; code `3`
 is a guard block, described under `bastion guard npm`.
 
+## `bastion guard refresh`
+
+Downloads and rebuilds the local malware index in the foreground. It is the step a
+CI job runs before a strict guard invocation, so a cold runner has an index to match
+against instead of failing closed on "could not check".
+
+The index is opt-in and `refresh` never turns it on: it exits `1` unless
+`malware-index-settings.json` says `{"enabled": true}` — the same file the web UI
+writes when you turn the local malware index on. In a headless job, write that file
+into the job's data directory. It makes the two documented snapshot requests ([Network
+Calls](Network-Calls.md)): the dataset commit lookup and, only when it moved, the
+archive (~48 MB), bounded at ten minutes. Inside the daily budget it reuses the cached
+index and reports it unchanged.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--format` | `table` | `table` or `json` |
+
+The table prints one line: `malware index: updated <sha>, built <time>, N advisories
+over M package names`. The JSON report carries `sha`, `built_at`, `count`, `packages`,
+`unevaluable` and `updated`. Exit `0` is a refreshed or reused index, `1` an error —
+including the index being off or the download failing.
+
 ## `bastion guard npm`
 
 Runs npm behind the install-time guard:
@@ -226,6 +250,7 @@ Before npm runs, the guard:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--strict` | off | Fail closed when the index is missing or older than `--allow-stale` |
+| `--strict=false` | — | Explicitly opt out of the `CI` fail-closed default for this invocation; a match still blocks |
 | `--allow-stale DUR` | `168h` | How old the index may be before a miss counts as stale |
 | `--offline` | off | Never trigger the background index refresh (also forwarded to npm) |
 | `--no-guard` | off | Run npm unguarded (escape hatch) |
@@ -242,9 +267,11 @@ The fail policy:
   without running npm.
 - A **miss on a fresh, available index** proceeds.
 - A **missing or stale index** warns and proceeds interactively. With
-  `--strict`, or when `CI` is set, it fails closed instead.
+  `--strict`, or when `CI` is set, it fails closed instead. `--strict=false`
+  overrides the `CI` default for this invocation.
 - An **incomplete resolution** warns and proceeds interactively; with
-  `--strict`, or when `CI` is set, it fails closed.
+  `--strict`, or when `CI` is set, it fails closed. `--strict=false` overrides
+  the `CI` default; a malware match still blocks.
 - `--no-guard` proceeds without checking.
 - With nothing to check (for example `bastion guard npm run build` on a machine
   with no installed inventory), the guard proceeds and still reports static
@@ -256,8 +283,9 @@ error (including npm not being found on `PATH`), and `3` a guard block.
 
 The guard is best-effort: it only sees installs that go through it. Direct
 `npm install`, installs triggered by an editor, and `npx` spawned by a build
-script bypass it. The same protection in CI is the GitHub Action milestone, which
-builds on this command.
+script bypass it. The same protection in CI is the
+[`ozerozdas/bastion/guard` action](CI-Integration.md#guard-action), which runs this
+command fail-closed and warms the index first.
 
 ## `bastion guard pnpm`, `yarn`, `bun`, `npx` and `bunx`
 
@@ -277,7 +305,8 @@ forwarded unchanged, and bastion's global flags (`--data-dir`, `--cache-dir`,
 `--log-format`, `--log-level`) work both before `guard <pm>` and immediately
 after the manager name. A match always blocks; a missing or stale index, or an
 incomplete resolution, warns and proceeds interactively and fails closed under
-`--strict` or `CI`; a block exits `3` without running the manager.
+`--strict` or `CI`; `--strict=false` overrides the `CI` default (never a match);
+a block exits `3` without running the manager.
 
 **pnpm, Yarn and bun** read a node project like npm. A bare install resolves the
 project's lockfile pins plus the `package.json` dependencies the lockfile does
